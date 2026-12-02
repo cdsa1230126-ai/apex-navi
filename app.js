@@ -288,7 +288,6 @@ let activeDestCoord = null;
 let activeWaypoint = null;
 let wakeLock = null;
 
-// GPS精度フィルタリング用カウンタ（連続逸脱検知）
 let offRouteStreakCount = 0;
 const MAX_ACCEPTABLE_GPS_ACCURACY_M = 45;
 
@@ -360,7 +359,6 @@ function setAutoFollowState(followState, scheduleAutoReturn = false) {
     autoRecenterTimer = null;
   }
 
-  // 走行中（GPSまたはシミュレーション中）に指で地図を動かした場合、10秒後に自動で自車追従へ戻る
   if (!autoFollow && scheduleAutoReturn && (isGpsActive || isSimActive)) {
     autoRecenterTimer = setTimeout(() => {
       recenterMap(true);
@@ -454,7 +452,7 @@ function processPositionUpdate({ latitude, longitude, speedKmh, headingDeg, alti
   const eff = getEffectiveNavDistances();
   if (isSimActive) {
     document.getElementById("gpsToggleBtn").classList.add("gps-on");
-    document.getElementById("gpsBtnLabel").textContent = "🧪 シミュ稼働中";
+    document.getElementById("gpsBtnLabel").textContent = isSimDetourMode ? "↪️ 脇道逸脱中" : "🧪 シミュ稼働中";
     document.getElementById("gpsBtnSub").textContent = isGoodSignal ? `逸脱${eff.reroute}m監視中` : `誤差±${accM}mブロック中`;
   } else if (isGpsActive) {
     document.getElementById("gpsToggleBtn").classList.add("gps-on");
@@ -475,7 +473,7 @@ function processPositionUpdate({ latitude, longitude, speedKmh, headingDeg, alti
 }
 
 // ==========================================
-// 6. 実走シミュレーション（デバッグ）エンジン
+// 6. 実走シミュレーション（デバッグ）エンジン（リアル脇道逸脱対応）
 // ==========================================
 let isSimActive = false;
 let simTimer = null;
@@ -483,6 +481,12 @@ let simSpeedKmh = 40;
 let simRouteIndex = 0;
 let simSegmentProgress = 0;
 let simTunnelNoiseOn = false;
+
+// 脇道逸脱走行用ステート
+let isSimDetourMode = false;
+let simDetourCoords = [];
+let simDetourIndex = 0;
+let simDetourProgress = 0;
 
 function toggleSimulationMode() {
   if (isSimActive) {
@@ -504,6 +508,7 @@ async function startSimulationMode() {
   if (routeCoordinates.length < 2) return;
 
   isSimActive = true;
+  isSimDetourMode = false;
   simRouteIndex = 0;
   simSegmentProgress = 0;
   recenterMap(true);
@@ -521,6 +526,8 @@ async function startSimulationMode() {
 
 function stopSimulationMode() {
   isSimActive = false;
+  isSimDetourMode = false;
+  simDetourCoords = [];
   simTunnelNoiseOn = false;
   if (simTimer) {
     clearInterval(simTimer);
@@ -534,6 +541,11 @@ function stopSimulationMode() {
   document.getElementById("quickSimBtn").textContent = "🧪 実走テスト";
   document.getElementById("simTunnelBtn").classList.remove("noise-on");
   document.getElementById("simTunnelBtn").textContent = "🚇 トンネル誤差: OFF";
+  const offBtn = document.getElementById("simOffRouteBtn");
+  if (offBtn) {
+    offBtn.classList.remove("offroute-active");
+    offBtn.textContent = "↪️ 脇道へ逸脱テスト";
+  }
 
   document.getElementById("gpsToggleBtn").classList.remove("gps-on");
   document.getElementById("gpsBtnLabel").textContent = "📡 GPS開始";
@@ -562,39 +574,105 @@ function toggleSimTunnelNoise() {
   }
 }
 
-function triggerSimOffRoute() {
-  if (!isSimActive) return;
-  const offLng = currentLng + 0.00068;
-  const offLat = currentLat + 0.00025;
-  const acc = simTunnelNoiseOn ? 80 : 8;
+// 実際の道路ネットワークを使って「現在地から脇道へ逸脱する実走行ルート」を生成して走らせる
+async function triggerSimOffRoute() {
+  if (!isSimActive || isSimDetourMode) return;
 
-  processPositionUpdate({
-    latitude: offLat,
-    longitude: offLng,
-    speedKmh: simSpeedKmh,
-    headingDeg: currentHeading,
-    altitudeM: 25,
-    accuracyM: acc
-  });
+  const offBtn = document.getElementById("simOffRouteBtn");
+  if (offBtn) {
+    offBtn.classList.add("offroute-active");
+    offBtn.textContent = "↪️ 脇道ルート取得中...";
+  }
 
-  setTimeout(() => {
-    if (!isSimActive) return;
-    processPositionUpdate({
-      latitude: offLat + 0.0001,
-      longitude: offLng + 0.0001,
-      speedKmh: simSpeedKmh,
-      headingDeg: currentHeading,
-      altitudeM: 25,
-      accuracyM: acc
-    });
-    simRouteIndex = 0;
-    simSegmentProgress = 0;
-  }, 300);
+  try {
+    // 進行方向に対して直角（左または右）へ約140m先の脇道ターゲットを計算
+    const rad = ((currentHeading + 90) % 360) * Math.PI / 180;
+    const dLat = (0.14 / 111.32) * Math.cos(rad);
+    const dLng = (0.14 / (111.32 * Math.cos(currentLat * Math.PI / 180))) * Math.sin(rad);
+    const sideLat = currentLat + dLat;
+    const sideLng = currentLng + dLng;
+
+    // OSRMで「現在地 → 脇道地点」の実際の道路形状を取得
+    const url = `https://router.project-osrm.org/route/v1/driving/${currentLng},${currentLat};${sideLng},${sideLat}?overview=full&geometries=geojson`;
+    const res = await fetch(url);
+    const data = await res.json();
+
+    if (data.routes && data.routes.length > 0 && data.routes[0].geometry.coordinates.length >= 2) {
+      simDetourCoords = data.routes[0].geometry.coordinates;
+      simDetourIndex = 0;
+      simDetourProgress = 0;
+      isSimDetourMode = true;
+
+      if (offBtn) offBtn.textContent = "↪️ 脇道へ逸脱走行中...";
+      document.getElementById("voiceSubtitle").textContent = "↪️ 脇道テスト：交差点を曲がってルートから離れます...";
+      speakJapanese("脇道へ進入します。ルートから35メートル離れると自動でリルートします。");
+    } else {
+      if (offBtn) {
+        offBtn.classList.remove("offroute-active");
+        offBtn.textContent = "↪️ 脇道へ逸脱テスト";
+      }
+    }
+  } catch (e) {
+    if (offBtn) {
+      offBtn.classList.remove("offroute-active");
+      offBtn.textContent = "↪️ 脇道へ逸脱テスト";
+    }
+  }
 }
 
 function tickSimulation() {
-  if (!isSimActive || !isRouteActive || routeCoordinates.length < 2) return;
+  if (!isSimActive || !isRouteActive) return;
 
+  // 1) 脇道へ逸脱走行中の場合（実際の道路に沿って脇道へ進む）
+  if (isSimDetourMode && simDetourCoords.length >= 2) {
+    let stepMeters = (simSpeedKmh * 1000 / 3600) * 0.5;
+
+    while (stepMeters > 0 && simDetourIndex < simDetourCoords.length - 1) {
+      const p1 = simDetourCoords[simDetourIndex];
+      const p2 = simDetourCoords[simDetourIndex + 1];
+      const segDistM = Math.max(0.5, haversineKm(p1[1], p1[0], p2[1], p2[0]) * 1000);
+      const remainInSeg = segDistM * (1 - simDetourProgress);
+
+      if (stepMeters < remainInSeg) {
+        simDetourProgress += stepMeters / segDistM;
+        stepMeters = 0;
+      } else {
+        stepMeters -= remainInSeg;
+        simDetourIndex++;
+        simDetourProgress = 0;
+      }
+    }
+
+    if (simDetourIndex >= simDetourCoords.length - 1) {
+      // 脇道の終端まで到達したら通常ルート走行モードへ戻る
+      isSimDetourMode = false;
+      const offBtn = document.getElementById("simOffRouteBtn");
+      if (offBtn) {
+        offBtn.classList.remove("offroute-active");
+        offBtn.textContent = "↪️ 脇道へ逸脱テスト";
+      }
+      return;
+    }
+
+    const a = simDetourCoords[simDetourIndex];
+    const b = simDetourCoords[simDetourIndex + 1];
+    const simLng = a[0] + (b[0] - a[0]) * simDetourProgress;
+    const simLat = a[1] + (b[1] - a[1]) * simDetourProgress;
+    const heading = calcBearing(a[1], a[0], b[1], b[0]);
+
+    processPositionUpdate({
+      latitude: simLat,
+      longitude: simLng,
+      speedKmh: simSpeedKmh,
+      headingDeg: heading,
+      altitudeM: 24,
+      accuracyM: simTunnelNoiseOn ? 80 : 7
+    });
+    return;
+  }
+
+  // 2) 通常のルート上走行
+  if (routeCoordinates.length < 2) return;
   let stepMeters = (simSpeedKmh * 1000 / 3600) * 0.5;
 
   while (stepMeters > 0 && simRouteIndex < routeCoordinates.length - 1) {
@@ -723,8 +801,8 @@ const tutorialMissions = [
     avatar: "🧪",
     sub: "FINAL MISSION: SIMULATION & RIDE",
     title: "実走シミュレーションで動作テスト！",
-    desc: "画面下の「🧪 実走テスト」を押すと部屋にいながら仮想バイクで走行テストができます。最後にサンプルルートを検索して完了です！",
-    apiTag: "実走シミュレーター搭載",
+    desc: "「🧪 実走テスト」を押すと部屋にいながら仮想バイクで走行テストができます。横画面にも対応！最後にサンプルルートを検索して完了です！",
+    apiTag: "縦横マルチレイアウト＆実走シミュレーター搭載",
     btnText: "🚀 サンプルルートを検索して出発する！"
   }
 ];
@@ -892,7 +970,6 @@ function toggleMapTheme() {
   isDarkMap = !isDarkMap;
   map.setStyle(isDarkMap ? MAP_STYLES.night : MAP_STYLES.day);
 
-  // スタイル切替直後の描画完了に合わせて複数タイミングで確実にルート線を再描画
   map.once("style.load", ensureRouteAndTrackLayers);
   setTimeout(ensureRouteAndTrackLayers, 300);
   setTimeout(ensureRouteAndTrackLayers, 900);
@@ -919,7 +996,6 @@ function syncThemeButtonsUI() {
   }
 }
 
-// ユーザーが指で地図を動かしたら追従を一時解除（10秒後に自動復帰）
 map.on("dragstart", () => {
   setAutoFollowState(false, true);
 });
@@ -1319,6 +1395,18 @@ async function searchAndRoute(isReroute = false) {
     remainingRouteMeters = route.distance;
     remainingRouteSeconds = route.duration;
 
+    // シミュレーション中にリルートした場合は新しいルートの先頭（現在地）から連続走行させる
+    if (isReroute && isSimActive) {
+      simRouteIndex = 0;
+      simSegmentProgress = 0;
+      isSimDetourMode = false;
+      const offBtn = document.getElementById("simOffRouteBtn");
+      if (offBtn) {
+        offBtn.classList.remove("offroute-active");
+        offBtn.textContent = "↪️ 脇道へ逸脱テスト";
+      }
+    }
+
     currentRouteGeoJson = {
       type: "Feature",
       geometry: route.geometry
@@ -1341,7 +1429,6 @@ async function searchAndRoute(isReroute = false) {
         .addTo(map);
     }
 
-    // 検索直後は全体ルートを2.2秒見せたあと、自動的に現在地（🏍️マーク）へズームして自動追従開始
     if (!isReroute && !isSimActive) {
       setAutoFollowState(false, false);
       const bounds = routeCoordinates.reduce(
@@ -2025,7 +2112,24 @@ function closeModals() {
 }
 
 // ==========================================
-// 19. 初期起動処理
+// 19. 画面回転（縦⇔横）時のマップ再描画＆追従補正
+// ==========================================
+function handleViewportResize() {
+  setTimeout(() => {
+    if (map) {
+      map.resize();
+      if (autoFollow) {
+        map.jumpTo({ center: [currentLng, currentLat] });
+      }
+    }
+  }, 150);
+}
+
+window.addEventListener("resize", handleViewportResize);
+window.addEventListener("orientationchange", handleViewportResize);
+
+// ==========================================
+// 20. 初期起動処理
 // ==========================================
 resetToStandbyMode();
 syncThemeButtonsUI();

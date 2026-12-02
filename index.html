@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
   <meta name="apple-mobile-web-app-title" content="APEX NAVI" />
   <meta name="theme-color" content="#080c14" />
   <title>APEX NAVI - Complete Rider OS</title>
@@ -120,7 +120,7 @@
           <button class="sim-btn-item" id="simSpd160" onclick="setSimSpeed(160)">160km/h (早送り)</button>
         </div>
         <div class="sim-btn-row" style="margin-top:5px;">
-          <button class="sim-btn-item warn" onclick="triggerSimOffRoute()">↪️ ルート逸脱テスト</button>
+          <button class="sim-btn-item warn" id="simOffRouteBtn" onclick="triggerSimOffRoute()">↪️ 脇道へ逸脱テスト</button>
           <button class="sim-btn-item purple" id="simTunnelBtn" onclick="toggleSimTunnelNoise()">🚇 トンネル誤差: OFF</button>
         </div>
       </div>

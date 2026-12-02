@@ -9,24 +9,48 @@
   --accent-purple: #b388ff;
   --text-main: #f8fafc;
   --text-muted: #94a3b8;
-  --safe-top: env(safe-area-inset-top, 10px);
+  --safe-top: env(safe-area-inset-top, 12px);
   --safe-bottom: env(safe-area-inset-bottom, 10px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; user-select: none; }
 html, body { width: 100%; height: 100dvh; overflow: hidden; background-color: var(--bg-dark); color: var(--text-main); font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; }
-.app-shell { display: flex; flex-direction: column; width: 100%; height: 100dvh; padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); }
+
+/* ステータスバー領域を完全不透明な黒で保護し、すりガラスのぼやけを防止 */
+body::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--safe-top);
+  background: #080c14;
+  z-index: 9999;
+  pointer-events: none;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100dvh;
+  padding-top: calc(var(--safe-top) + 4px);
+  padding-bottom: var(--safe-bottom);
+  background-color: var(--bg-dark);
+}
 
 /* 1. 気象・体感温度・路面リスクバー */
-.weather-bar { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; background: linear-gradient(90deg, #0d1320 0%, #172338 100%); border-bottom: 1px solid var(--border-color); font-size: 12px; font-weight: 700; flex-shrink: 0; z-index: 40; gap: 6px; }
-.weather-bar.alert-cold { background: linear-gradient(90deg, #0a2540 0%, #133c68 100%); border-bottom-color: var(--accent-cyan); }
+.weather-bar { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; background: #0d1320; border-bottom: 1px solid var(--border-color); font-size: 12px; font-weight: 700; flex-shrink: 0; z-index: 40; gap: 6px; }
+.weather-bar.alert-cold { background: #0a2540; border-bottom-color: var(--accent-cyan); }
 .weather-left { display: flex; flex-direction: column; overflow: hidden; }
 .weather-loc { font-size: 12px; font-weight: 800; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .road-risk-tag { font-size: 10px; color: var(--accent-green); font-weight: 700; }
 .road-risk-tag.warn { color: var(--accent-amber); }
 .road-risk-tag.danger { color: #ff6e40; }
 .weather-metrics { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-.chill-badge { padding: 4px 8px; border-radius: 7px; background: rgba(0, 176, 255, 0.2); color: var(--accent-cyan); font-weight: 900; font-size: 12px; }
+.chill-badge { padding: 4px 8px; border-radius: 7px; background: rgba(0, 176, 255, 0.22); color: var(--accent-cyan); font-weight: 900; font-size: 12px; }
 .chill-badge.danger { background: rgba(255, 61, 0, 0.28); color: #ff8a65; animation: pulse 1.4s infinite; }
 
 /* 2. 目的地検索＆音声指令・大通り優先バー */
@@ -72,7 +96,7 @@ html, body { width: 100%; height: 100dvh; overflow: hidden; background-color: va
 .lane-box.parked-warn { background: repeating-linear-gradient(-45deg, rgba(255, 171, 0, 0.15), rgba(255, 171, 0, 0.15) 5px, rgba(255, 171, 0, 0.32) 5px, rgba(255, 171, 0, 0.32) 10px); border: 1px dashed var(--accent-amber); color: var(--accent-amber); font-size: 11px; }
 
 /* 暖簾ドロップダウン */
-.noren-dropdown { position: absolute; top: 100%; left: 0; right: 0; background: rgba(13, 20, 36, 0.96); backdrop-filter: blur(12px); border: 2px solid var(--accent-cyan); border-top: none; border-radius: 0 0 16px 16px; box-shadow: 0 18px 36px rgba(0, 0, 0, 0.8); max-height: 0; opacity: 0; overflow: hidden; pointer-events: none; transform-origin: top center; transition: max-height 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease; }
+.noren-dropdown { position: absolute; top: 100%; left: 0; right: 0; background: rgba(13, 20, 36, 0.97); border: 2px solid var(--accent-cyan); border-top: none; border-radius: 0 0 16px 16px; box-shadow: 0 18px 36px rgba(0, 0, 0, 0.85); max-height: 0; opacity: 0; overflow: hidden; pointer-events: none; transform-origin: top center; transition: max-height 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease; }
 .guidance-dropdown-wrap.open .noren-dropdown { max-height: 46dvh; opacity: 1; pointer-events: auto; }
 .noren-caption { font-size: 10.5px; font-weight: 700; color: var(--accent-cyan); background: rgba(0, 176, 255, 0.1); padding: 6px 12px; border-bottom: 1px solid #1e293b; }
 .route-steps-scroll { max-height: calc(46dvh - 30px); overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
@@ -92,7 +116,7 @@ html, body { width: 100%; height: 100dvh; overflow: hidden; background-color: va
 .step-sub-advice { font-size: 11px; color: #cbd5e1; margin-top: 2px; line-height: 1.3; }
 
 /* 4. ベクター地図エリア */
-.map-viewport { position: relative; flex: 1; margin: 0 10px; border-radius: 14px; overflow: hidden; background: #f1f3f4; border: 1px solid var(--border-color); transition: background-color 0.3s ease; }
+.map-viewport { position: relative; flex: 1; min-height: 0; margin: 0 10px; border-radius: 14px; overflow: hidden; background: #f1f3f4; border: 1px solid var(--border-color); transition: background-color 0.3s ease; }
 .map-viewport.night-mode, .map-viewport.night-mode #vectorMap { background: #0b0f19; }
 #vectorMap { width: 100%; height: 100%; background: #f1f3f4; }
 .maplibregl-popup-content { color: #0f172a !important; font-weight: 800; border-radius: 10px !important; padding: 8px 12px !important; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35) !important; }
@@ -100,7 +124,7 @@ html, body { width: 100%; height: 100dvh; overflow: hidden; background-color: va
 .maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-attrib { display: none !important; }
 .rider-pin { width: 46px; height: 46px; background: #1a73e8; border: 3.5px solid #ffffff; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 21px; box-shadow: 0 4px 14px rgba(26, 115, 232, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35); position: relative; }
 .rider-pin::before { content: ""; position: absolute; top: -26px; left: 50%; transform: translateX(-50%); border-left: 16px solid transparent; border-right: 16px solid transparent; border-bottom: 26px solid rgba(26, 115, 232, 0.32); pointer-events: none; }
-.intercom-toast { position: absolute; top: 8px; left: 8px; right: 8px; background: rgba(8, 12, 20, 0.9); backdrop-filter: blur(8px); border: 1px solid #334155; border-radius: 10px; padding: 6px 10px; font-size: 11.5px; font-weight: 700; line-height: 1.35; color: #e2e8f0; z-index: 500; display: flex; align-items: center; gap: 7px; pointer-events: none; box-shadow: 0 4px 12px rgba(0,0,0,0.35); }
+.intercom-toast { position: absolute; top: 8px; left: 8px; right: 8px; background: rgba(8, 12, 20, 0.94); border: 1px solid #334155; border-radius: 10px; padding: 6px 10px; font-size: 11.5px; font-weight: 700; line-height: 1.35; color: #e2e8f0; z-index: 500; display: flex; align-items: center; gap: 7px; pointer-events: none; box-shadow: 0 4px 12px rgba(0,0,0,0.35); }
 .intercom-toast.active-nav { border: 1.5px solid var(--accent-cyan); color: #ffffff; }
 
 /* マップ右上: 独立した追従ボタン ＋ 収納式コントロール */
@@ -110,7 +134,7 @@ html, body { width: 100%; height: 100dvh; overflow: hidden; background-color: va
 .recenter-floating-btn {
   padding: 7px 10px;
   font-size: 11.5px;
-  background: rgba(11, 17, 30, 0.94);
+  background: rgba(11, 17, 30, 0.95);
   border: 1.5px solid #475569;
   color: #94a3b8;
   transition: all 0.2s ease;
@@ -129,9 +153,9 @@ html, body { width: 100%; height: 100dvh; overflow: hidden; background-color: va
   animation: pulse 1.3s infinite;
 }
 
-.menu-toggle-btn { padding: 7px 10px; font-size: 11.5px; background: rgba(11, 17, 30, 0.94); border: 1.5px solid #475569; color: #f8fafc; }
+.menu-toggle-btn { padding: 7px 10px; font-size: 11.5px; background: rgba(11, 17, 30, 0.95); border: 1.5px solid #475569; color: #f8fafc; }
 .menu-toggle-btn.open { border-color: var(--accent-cyan); color: var(--accent-cyan); }
-.map-menu-drawer { display: none; flex-direction: column; gap: 6px; background: rgba(8, 12, 20, 0.95); backdrop-filter: blur(10px); border: 1px solid #334155; border-radius: 12px; padding: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65); min-width: 174px; }
+.map-menu-drawer { display: none; flex-direction: column; gap: 6px; background: rgba(8, 12, 20, 0.96); border: 1px solid #334155; border-radius: 12px; padding: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65); min-width: 174px; max-height: calc(100dvh - 150px); overflow-y: auto; }
 .map-menu-drawer.open { display: flex; animation: fadeInDown 0.18s ease-out; }
 .map-mini-btn { background: rgba(20, 29, 48, 0.95); border: 1px solid #334155; color: #f8fafc; border-radius: 9px; padding: 8px 10px; font-size: 11.5px; font-weight: 800; cursor: pointer; text-align: left; }
 .map-mini-btn.active { border-color: var(--accent-cyan); color: var(--accent-cyan); }
@@ -145,7 +169,7 @@ html, body { width: 100%; height: 100dvh; overflow: hidden; background-color: va
 .map-mini-btn.sos.holding { background: var(--accent-red); color: #ffffff; transform: scale(0.97); }
 
 /* 左上バンク角HUD */
-.lean-hud { position: absolute; top: 56px; left: 8px; background: rgba(11, 17, 30, 0.92); border: 1px solid #334155; border-radius: 11px; padding: 6px 9px; z-index: 500; text-align: center; min-width: 74px; }
+.lean-hud { position: absolute; top: 56px; left: 8px; background: rgba(11, 17, 30, 0.94); border: 1px solid #334155; border-radius: 11px; padding: 6px 9px; z-index: 500; text-align: center; min-width: 74px; }
 .lean-title { font-size: 9px; color: var(--text-muted); font-weight: 800; }
 .lean-val { font-size: 18px; font-weight: 900; color: var(--accent-purple); font-variant-numeric: tabular-nums; }
 .lean-max { font-size: 9px; color: #cbd5e1; }
@@ -156,8 +180,7 @@ html, body { width: 100%; height: 100dvh; overflow: hidden; background-color: va
   bottom: 72px;
   left: 8px;
   right: 8px;
-  background: rgba(8, 16, 28, 0.95);
-  backdrop-filter: blur(10px);
+  background: rgba(8, 16, 28, 0.96);
   border: 2px solid var(--accent-green);
   border-radius: 13px;
   padding: 8px 10px;
@@ -172,19 +195,20 @@ html, body { width: 100%; height: 100dvh; overflow: hidden; background-color: va
 .sim-btn-item { flex: 1; padding: 7px 4px; border-radius: 8px; border: 1px solid #334155; background: #141f35; color: #e2e8f0; font-size: 10.5px; font-weight: 800; cursor: pointer; text-align: center; }
 .sim-btn-item.active { background: var(--accent-cyan); border-color: var(--accent-cyan); color: #04121f; font-weight: 900; }
 .sim-btn-item.warn { border-color: var(--accent-amber); color: #fde68a; background: rgba(255, 171, 0, 0.14); }
+.sim-btn-item.warn.offroute-active { background: var(--accent-amber); color: #04121f; font-weight: 900; }
 .sim-btn-item.purple { border-color: var(--accent-purple); color: #e9d5ff; }
 .sim-btn-item.purple.noise-on { background: var(--accent-purple); color: #0b0f19; font-weight: 900; }
 
 /* 左下: GPSスピードメーターHUD */
-.gps-speed-hud { position: absolute; bottom: 8px; left: 8px; background: rgba(11, 17, 30, 0.92); border: 1px solid #334155; border-radius: 12px; padding: 6px 10px; min-width: 82px; text-align: center; z-index: 500; cursor: pointer; }
+.gps-speed-hud { position: absolute; bottom: 8px; left: 8px; background: rgba(11, 17, 30, 0.94); border: 1px solid #334155; border-radius: 12px; padding: 6px 10px; min-width: 82px; text-align: center; z-index: 500; cursor: pointer; }
 .gps-speed-hud.live { border-color: var(--accent-green); box-shadow: 0 0 12px rgba(0, 230, 118, 0.35); }
-.gps-speed-hud.highway-active { border-color: var(--accent-cyan); box-shadow: 0 0 14px rgba(0, 176, 255, 0.5); background: rgba(10, 28, 48, 0.95); }
+.gps-speed-hud.highway-active { border-color: var(--accent-cyan); box-shadow: 0 0 14px rgba(0, 176, 255, 0.5); background: rgba(10, 28, 48, 0.96); }
 .highway-badge { font-size: 9px; font-weight: 900; color: #04121f; background: var(--accent-cyan); border-radius: 5px; padding: 1px 5px; margin-bottom: 3px; }
 .speed-val { font-size: 24px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
 .speed-unit { font-size: 9px; font-weight: 700; color: var(--text-muted); margin-top: 2px; }
 
 /* 右下: 走行ログ＆GPS精度ステータスHUD */
-.gps-coord-hud { position: absolute; bottom: 8px; right: 8px; background: rgba(11, 17, 30, 0.92); border: 1px solid #334155; border-radius: 11px; padding: 6px 9px; font-size: 10px; line-height: 1.4; color: #cbd5e1; text-align: right; z-index: 500; font-variant-numeric: tabular-nums; cursor: pointer; }
+.gps-coord-hud { position: absolute; bottom: 8px; right: 8px; background: rgba(11, 17, 30, 0.94); border: 1px solid #334155; border-radius: 11px; padding: 6px 9px; font-size: 10px; line-height: 1.4; color: #cbd5e1; text-align: right; z-index: 500; font-variant-numeric: tabular-nums; cursor: pointer; }
 .gps-status-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #64748b; margin-right: 4px; }
 .gps-status-dot.active { background: var(--accent-green); box-shadow: 0 0 6px var(--accent-green); }
 .gps-status-dot.warn { background: var(--accent-amber); box-shadow: 0 0 6px var(--accent-amber); }
@@ -209,8 +233,144 @@ html, body { width: 100%; height: 100dvh; overflow: hidden; background-color: va
 .glove-btn.gps-on { background: rgba(0, 176, 255, 0.22); border-color: var(--accent-cyan); color: #ffffff; }
 .glove-btn span.sub { font-size: 9px; opacity: 0.85; font-weight: 600; }
 
+/* ==========================================================================
+   横画面（ランドスケープ）専用：左右2カラム（左＝操作・案内 / 右＝大画面マップ）
+   ========================================================================== */
+@media (orientation: landscape) {
+  .app-shell {
+    display: grid;
+    grid-template-columns: 345px 1fr;
+    grid-template-rows: auto auto 1fr auto auto;
+    grid-template-areas:
+      "weather map"
+      "search  map"
+      "guide   map"
+      "strip   map"
+      "footer  map";
+    padding-top: max(6px, env(safe-area-inset-top, 6px));
+    padding-bottom: max(4px, env(safe-area-inset-bottom, 4px));
+    padding-left: max(6px, env(safe-area-inset-left, 6px));
+    padding-right: max(6px, env(safe-area-inset-right, 6px));
+    column-gap: 8px;
+  }
+
+  .weather-bar {
+    grid-area: weather;
+    padding: 4px 8px;
+    border-radius: 10px;
+    border: 1px solid var(--border-color);
+  }
+  .weather-loc { font-size: 11px; }
+  .road-risk-tag { font-size: 9.5px; }
+  .chill-badge { padding: 3px 6px; font-size: 11px; }
+
+  .search-bar-wrap {
+    grid-area: search;
+    padding: 5px 0 0;
+    gap: 4px;
+  }
+  .dest-input { height: 34px; font-size: 12px; padding: 0 8px; }
+  .icon-sq-btn { width: 34px; height: 34px; font-size: 14px; }
+  .major-road-toggle { height: 34px; padding: 0 6px; font-size: 10px; }
+  .route-go-btn { height: 34px; padding: 0 9px; font-size: 12px; }
+
+  .guidance-dropdown-wrap {
+    grid-area: guide;
+    margin: 5px 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .guidance-card {
+    padding: 8px 10px;
+    border-radius: 12px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .guidance-top { margin-bottom: 3px; }
+  .signal-counter { font-size: 11px; }
+  .action-headline { font-size: 14px; margin-bottom: 5px; line-height: 1.2; }
+  .lane-guide { height: 32px; }
+  .lane-box { font-size: 12.5px; }
+  .lane-box.standby-msg { font-size: 9.5px; }
+
+  .guidance-dropdown-wrap.open .noren-dropdown {
+    max-height: 52dvh;
+  }
+  .route-steps-scroll {
+    max-height: calc(52dvh - 28px);
+  }
+
+  .quick-strip {
+    grid-area: strip;
+    padding: 2px 0 4px;
+    gap: 4px;
+  }
+  .chip-btn { padding: 5px 8px; font-size: 10.5px; }
+
+  .glove-footer {
+    grid-area: footer;
+    padding: 0;
+    gap: 5px;
+  }
+  .glove-btn {
+    height: 44px;
+    border-radius: 11px;
+    font-size: 11px;
+  }
+  .glove-btn.primary { font-size: 11.5px; }
+  .glove-btn span.sub { font-size: 8.5px; }
+
+  .map-viewport {
+    grid-area: map;
+    margin: 0;
+    height: 100%;
+    border-radius: 14px;
+  }
+
+  .intercom-toast {
+    top: 6px;
+    left: 6px;
+    right: 6px;
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+  .lean-hud {
+    top: 46px;
+    left: 6px;
+    padding: 5px 8px;
+    min-width: 68px;
+  }
+  .lean-val { font-size: 16px; }
+  .map-controls {
+    top: 46px;
+    right: 6px;
+  }
+  .sim-control-panel {
+    bottom: 62px;
+    left: 6px;
+    right: 6px;
+    padding: 6px 8px;
+  }
+  .gps-speed-hud {
+    bottom: 6px;
+    left: 6px;
+    padding: 5px 8px;
+    min-width: 74px;
+  }
+  .speed-val { font-size: 21px; }
+  .gps-coord-hud {
+    bottom: 6px;
+    right: 6px;
+    padding: 5px 8px;
+    font-size: 9.5px;
+  }
+}
+
 /* モーダル・設定UI */
-.modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8); backdrop-filter: blur(6px); display: none; align-items: center; justify-content: center; padding: 14px; z-index: 1000; }
+.modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.82); display: none; align-items: center; justify-content: center; padding: 14px; z-index: 1000; }
 .modal-backdrop.open { display: flex; }
 .modal-card { width: 100%; max-width: 420px; background: #111827; border: 1px solid var(--border-color); border-radius: 18px; padding: 16px; box-shadow: 0 20px 40px rgba(0,0,0,0.75); }
 .modal-tall { max-height: 85dvh; display: flex; flex-direction: column; }
@@ -262,9 +422,9 @@ html, body { width: 100%; height: 100dvh; overflow: hidden; background-color: va
 .btn-slate { background: #1e293b; color: #ffffff; }
 
 /* チュートリアルUI */
-.tutorial-overlay { position: fixed; inset: 0; background: rgba(4, 7, 14, 0.82); backdrop-filter: blur(5px); z-index: 2000; display: none; flex-direction: column; justify-content: flex-end; padding: 16px 14px calc(18px + var(--safe-bottom)); }
+.tutorial-overlay { position: fixed; inset: 0; background: rgba(4, 7, 14, 0.85); z-index: 2000; display: none; flex-direction: column; justify-content: flex-end; padding: 16px 14px calc(18px + var(--safe-bottom)); }
 .tutorial-overlay.open { display: flex; }
-.tut-dialog { background: linear-gradient(180deg, #162038 0%, #0d1322 100%); border: 2px solid var(--accent-cyan); border-radius: 20px; padding: 18px; box-shadow: 0 16px 40px rgba(0, 176, 255, 0.25); }
+.tut-dialog { background: linear-gradient(180deg, #162038 0%, #0d1322 100%); border: 2px solid var(--accent-cyan); border-radius: 20px; padding: 18px; box-shadow: 0 16px 40px rgba(0, 176, 255, 0.25); max-width: 540px; margin: 0 auto; width: 100%; }
 .tut-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .tut-badge { background: var(--accent-cyan); color: #04121f; font-size: 11px; font-weight: 900; padding: 3px 10px; border-radius: 999px; }
 .tut-skip { background: transparent; border: 1px solid #334155; color: #94a3b8; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 8px; cursor: pointer; }
@@ -276,7 +436,7 @@ html, body { width: 100%; height: 100dvh; overflow: hidden; background-color: va
 .tut-avatar { width: 44px; height: 44px; border-radius: 12px; background: rgba(0, 230, 118, 0.18); border: 1.5px solid var(--accent-green); display: flex; align-items: center; justify-content: center; font-size: 24px; flex-shrink: 0; }
 .tut-title { font-size: 17px; font-weight: 900; color: #ffffff; }
 .tut-sub { font-size: 11px; color: var(--accent-green); font-weight: 800; }
-.tut-desc { font-size: 13px; line-height: 1.55; color: #e2e8f0; background: rgba(8, 12, 20, 0.65); border-radius: 12px; padding: 12px; margin-bottom: 14px; border: 1px solid #1e293b; }
+.tut-desc { font-size: 13px; line-height: 1.55; color: #e2e8f0; background: rgba(8, 12, 20, 0.75); border-radius: 12px; padding: 12px; margin-bottom: 14px; border: 1px solid #1e293b; }
 .tut-api-pill { display: inline-block; margin-top: 6px; padding: 3px 8px; border-radius: 6px; background: rgba(179, 136, 255, 0.16); color: var(--accent-purple); font-size: 11px; font-weight: 800; }
 .tut-action-btn { width: 100%; height: 52px; border-radius: 14px; border: none; background: linear-gradient(135deg, #00e676 0%, #00b0ff 100%); color: #04121f; font-size: 15px; font-weight: 900; cursor: pointer; }
 
