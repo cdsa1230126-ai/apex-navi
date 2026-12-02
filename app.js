@@ -482,7 +482,6 @@ let simRouteIndex = 0;
 let simSegmentProgress = 0;
 let simTunnelNoiseOn = false;
 
-// 脇道逸脱走行用ステート
 let isSimDetourMode = false;
 let simDetourCoords = [];
 let simDetourIndex = 0;
@@ -574,7 +573,6 @@ function toggleSimTunnelNoise() {
   }
 }
 
-// 実際の道路ネットワークを使って「現在地から脇道へ逸脱する実走行ルート」を生成して走らせる
 async function triggerSimOffRoute() {
   if (!isSimActive || isSimDetourMode) return;
 
@@ -585,14 +583,12 @@ async function triggerSimOffRoute() {
   }
 
   try {
-    // 進行方向に対して直角（左または右）へ約140m先の脇道ターゲットを計算
     const rad = ((currentHeading + 90) % 360) * Math.PI / 180;
     const dLat = (0.14 / 111.32) * Math.cos(rad);
     const dLng = (0.14 / (111.32 * Math.cos(currentLat * Math.PI / 180))) * Math.sin(rad);
     const sideLat = currentLat + dLat;
     const sideLng = currentLng + dLng;
 
-    // OSRMで「現在地 → 脇道地点」の実際の道路形状を取得
     const url = `https://router.project-osrm.org/route/v1/driving/${currentLng},${currentLat};${sideLng},${sideLat}?overview=full&geometries=geojson`;
     const res = await fetch(url);
     const data = await res.json();
@@ -623,7 +619,6 @@ async function triggerSimOffRoute() {
 function tickSimulation() {
   if (!isSimActive || !isRouteActive) return;
 
-  // 1) 脇道へ逸脱走行中の場合（実際の道路に沿って脇道へ進む）
   if (isSimDetourMode && simDetourCoords.length >= 2) {
     let stepMeters = (simSpeedKmh * 1000 / 3600) * 0.5;
 
@@ -644,7 +639,6 @@ function tickSimulation() {
     }
 
     if (simDetourIndex >= simDetourCoords.length - 1) {
-      // 脇道の終端まで到達したら通常ルート走行モードへ戻る
       isSimDetourMode = false;
       const offBtn = document.getElementById("simOffRouteBtn");
       if (offBtn) {
@@ -671,7 +665,6 @@ function tickSimulation() {
     return;
   }
 
-  // 2) 通常のルート上走行
   if (routeCoordinates.length < 2) return;
   let stepMeters = (simSpeedKmh * 1000 / 3600) * 0.5;
 
@@ -1395,7 +1388,6 @@ async function searchAndRoute(isReroute = false) {
     remainingRouteMeters = route.distance;
     remainingRouteSeconds = route.duration;
 
-    // シミュレーション中にリルートした場合は新しいルートの先頭（現在地）から連続走行させる
     if (isReroute && isSimActive) {
       simRouteIndex = 0;
       simSegmentProgress = 0;
