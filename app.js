@@ -29,6 +29,19 @@ let navConfig = Object.assign(
 );
 
 let isHighwaySpeedMode = false;
+let toastHideTimer = null;
+
+function showVoiceToast(text, durationMs = 4500) {
+  const toast = document.getElementById("intercomToast");
+  const sub = document.getElementById("voiceSubtitle");
+  if (!toast || !sub) return;
+  sub.textContent = text;
+  toast.classList.add("visible");
+  if (toastHideTimer) clearTimeout(toastHideTimer);
+  toastHideTimer = setTimeout(() => {
+    toast.classList.remove("visible");
+  }, durationMs);
+}
 
 function updateHighwaySpeedState(speedKmh) {
   if (!navConfig.highwayAutoScale) {
@@ -50,12 +63,12 @@ function updateHighwaySpeedState(speedKmh) {
     const modeMsg = isHighwaySpeedMode
       ? "高速巡航を検知しました。車線案内と分岐予告の距離を2倍に広げます。"
       : "一般道ペースに戻りました。標準の案内距離に戻します。";
-    document.getElementById("voiceSubtitle").textContent = `🛣️ ${modeMsg}`;
+    showVoiceToast(`🛣️ ${modeMsg}`);
     speakJapanese(modeMsg);
   }
 }
 
-function updateSpeedModeHUD(speedKmh) {
+function updateSpeedModeHUD() {
   const hud = document.getElementById("speedHud");
   const badge = document.getElementById("highwayBadge");
   const unit = document.getElementById("speedUnit");
@@ -64,11 +77,11 @@ function updateSpeedModeHUD(speedKmh) {
   if (isHighwaySpeedMode) {
     hud.classList.add("highway-active");
     badge.style.display = "block";
-    unit.textContent = "km/h (高速2倍)";
+    unit.textContent = "km/h (2倍)";
   } else {
     hud.classList.remove("highway-active");
     badge.style.display = "none";
-    unit.textContent = (isGpsActive || isSimActive) ? "km/h (一般道)" : "km/h (待機)";
+    unit.textContent = "km/h";
   }
 }
 
@@ -94,14 +107,6 @@ function formatJapaneseMeters(meters) {
 
 function saveNavConfig() {
   localStorage.setItem("apex_nav_config", JSON.stringify(navConfig));
-  updateStandbyConfigCaption();
-}
-
-function updateStandbyConfigCaption() {
-  const el = document.getElementById("standbySubMsg");
-  if (!el) return;
-  const hwText = navConfig.highwayAutoScale ? "70km/h以上で自動2倍" : "高速2倍OFF";
-  el.textContent = `${navConfig.stage1Dist}m・${navConfig.stage2Dist}m・${navConfig.stage3Dist}m・${navConfig.stage4Dist}m車線案内（${hwText}）`;
 }
 
 function toggleHighwayAutoScale() {
@@ -109,7 +114,7 @@ function toggleHighwayAutoScale() {
   if (!navConfig.highwayAutoScale) isHighwaySpeedMode = false;
   syncSettingsSlidersUI();
   saveNavConfig();
-  updateSpeedModeHUD(currentSpeedKmh);
+  updateSpeedModeHUD();
 }
 
 function toggleVoiceChime() {
@@ -267,7 +272,34 @@ function speakJapanese(text) {
 }
 
 // ==========================================
-// 3. 状態管理・永続データ（マイガレージ＆称号）
+// 3. 統合メニューボトムシート＆拡張メーター表示切替
+// ==========================================
+let showExtraHuds = false;
+
+function openMainDrawer() {
+  document.getElementById("mainMenuDrawer").classList.add("open");
+}
+
+function closeMainDrawer() {
+  document.getElementById("mainMenuDrawer").classList.remove("open");
+}
+
+function toggleExtraHuds() {
+  showExtraHuds = !showExtraHuds;
+  document.getElementById("weatherPillHud").style.display = showExtraHuds ? "block" : "none";
+  document.getElementById("leanHud").style.display = showExtraHuds ? "block" : "none";
+  document.getElementById("gpsDetailHud").style.display = showExtraHuds ? "block" : "none";
+
+  const btn = document.getElementById("extraHudToggleBtn");
+  const title = document.getElementById("extraHudTitle");
+  if (btn) btn.classList.toggle("active", showExtraHuds);
+  if (title) title.textContent = showExtraHuds ? "拡張メーター: ON" : "拡張メーター: OFF";
+
+  if (showExtraHuds) enableGyroSensors();
+}
+
+// ==========================================
+// 4. 状態管理・永続データ（マイガレージ＆称号）
 // ==========================================
 let currentLat = 35.4535;
 let currentLng = 139.6345;
@@ -338,12 +370,12 @@ function unlockBadge(badgeId) {
   unlockedBadges[badgeId] = Date.now();
   localStorage.setItem("apex_badges", JSON.stringify(unlockedBadges));
   const msg = `称号「${b.title}」を獲得しました！`;
-  document.getElementById("voiceSubtitle").textContent = `🏆 ${msg}`;
+  showVoiceToast(`🏆 ${msg}`);
   speakJapanese(msg);
 }
 
 // ==========================================
-// 4. 自車追従モード＆自動復帰コントロール
+// 5. 自車追従モード＆自動復帰コントロール
 // ==========================================
 function setAutoFollowState(followState, scheduleAutoReturn = false) {
   autoFollow = followState;
@@ -368,7 +400,6 @@ function setAutoFollowState(followState, scheduleAutoReturn = false) {
 
 function recenterMap(isSilent = false) {
   setAutoFollowState(true, false);
-  toggleMapMenu(false);
   map.easeTo({
     center: [currentLng, currentLat],
     zoom: 16,
@@ -377,12 +408,12 @@ function recenterMap(isSilent = false) {
     duration: 500
   });
   if (!isSilent) {
-    document.getElementById("voiceSubtitle").textContent = "🎯 現在地（バイク位置）の自動追従を再開しました。";
+    showVoiceToast("🎯 現在地の自動追従を再開しました", 2500);
   }
 }
 
 // ==========================================
-// 5. 共通位置更新パイプライン（実GPS＆シミュレーター共用）
+// 6. 共通位置更新パイプライン（実GPS＆シミュレーター共用）
 // ==========================================
 function processPositionUpdate({ latitude, longitude, speedKmh, headingDeg, altitudeM, accuracyM }) {
   const accM = Math.round(accuracyM);
@@ -439,7 +470,7 @@ function processPositionUpdate({ latitude, longitude, speedKmh, headingDeg, alti
   const elapsedMin = Math.floor((Date.now() - rideStartTime) / 60000);
   const hh = String(Math.floor(elapsedMin / 60)).padStart(2, "0");
   const mm = String(elapsedMin % 60).padStart(2, "0");
-  document.getElementById("tripSummaryText").textContent = `走行: ${totalDistanceKm.toFixed(1)}km / ${hh}:${mm}`;
+  document.getElementById("tripSummaryText").textContent = `${totalDistanceKm.toFixed(1)}km / ${hh}:${mm}`;
 
   if (elapsedMin >= 60 && elapsedMin - lastRestAlertMin >= 60) {
     lastRestAlertMin = elapsedMin;
@@ -447,16 +478,12 @@ function processPositionUpdate({ latitude, longitude, speedKmh, headingDeg, alti
   }
 
   const altStr = altitudeM !== null ? `${Math.round(altitudeM)}m` : "--m";
-  document.getElementById("headingText").textContent = `方位: ${currentHeading}° / 標高: ${altStr}`;
+  document.getElementById("headingText").textContent = `方位 ${currentHeading}° / 標高 ${altStr}`;
 
   const eff = getEffectiveNavDistances();
-  if (isSimActive) {
-    document.getElementById("gpsToggleBtn").classList.add("gps-on");
-    document.getElementById("gpsBtnLabel").textContent = isSimDetourMode ? "↪️ 脇道逸脱中" : "🧪 シミュ稼働中";
-    document.getElementById("gpsBtnSub").textContent = isGoodSignal ? `逸脱${eff.reroute}m監視中` : `誤差±${accM}mブロック中`;
-  } else if (isGpsActive) {
-    document.getElementById("gpsToggleBtn").classList.add("gps-on");
-    document.getElementById("gpsBtnLabel").textContent = isHighwaySpeedMode ? "🛣️ 高速2倍稼働" : "🛰️ GPS稼働中";
+  if (isGpsActive) {
+    document.getElementById("gpsToggleBtn").classList.add("active");
+    document.getElementById("gpsBtnLabel").textContent = "実車GPS: 稼働中";
     document.getElementById("gpsBtnSub").textContent = isGoodSignal ? `逸脱${eff.reroute}m監視中` : `精度低下(±${accM}m)`;
   }
 
@@ -473,7 +500,7 @@ function processPositionUpdate({ latitude, longitude, speedKmh, headingDeg, alti
 }
 
 // ==========================================
-// 6. 実走シミュレーション（デバッグ）エンジン（リアル脇道逸脱対応）
+// 7. 実走シミュレーション（デバッグ）エンジン（リアル脇道逸脱対応）
 // ==========================================
 let isSimActive = false;
 let simTimer = null;
@@ -513,8 +540,10 @@ async function startSimulationMode() {
   recenterMap(true);
 
   document.getElementById("simControlPanel").classList.add("open");
-  document.getElementById("quickSimBtn").classList.add("sim-running");
-  document.getElementById("quickSimBtn").textContent = "🧪 テスト停止";
+  const simTile = document.getElementById("quickSimBtn");
+  if (simTile) simTile.classList.add("running");
+  const simTitle = document.getElementById("simTileTitle");
+  if (simTitle) simTitle.textContent = "シミュレーション停止";
 
   setSimSpeed(40);
   speakJapanese("実走シミュレーションを開始します。仮想バイクがルート上を走行します。");
@@ -533,11 +562,14 @@ function stopSimulationMode() {
     simTimer = null;
   }
   isHighwaySpeedMode = false;
-  updateSpeedModeHUD(0);
+  updateSpeedModeHUD();
 
   document.getElementById("simControlPanel").classList.remove("open");
-  document.getElementById("quickSimBtn").classList.remove("sim-running");
-  document.getElementById("quickSimBtn").textContent = "🧪 実走テスト";
+  const simTile = document.getElementById("quickSimBtn");
+  if (simTile) simTile.classList.remove("running");
+  const simTitle = document.getElementById("simTileTitle");
+  if (simTitle) simTitle.textContent = "実走シミュレーション";
+
   document.getElementById("simTunnelBtn").classList.remove("noise-on");
   document.getElementById("simTunnelBtn").textContent = "🚇 トンネル誤差: OFF";
   const offBtn = document.getElementById("simOffRouteBtn");
@@ -546,9 +578,6 @@ function stopSimulationMode() {
     offBtn.textContent = "↪️ 脇道へ逸脱テスト";
   }
 
-  document.getElementById("gpsToggleBtn").classList.remove("gps-on");
-  document.getElementById("gpsBtnLabel").textContent = "📡 GPS開始";
-  document.getElementById("gpsBtnSub").textContent = "自動案内＆リルート";
   document.getElementById("gpsDot").className = "gps-status-dot";
   document.getElementById("gpsStatusText").textContent = "GPS未接続";
   document.getElementById("speedVal").textContent = "0";
@@ -600,7 +629,7 @@ async function triggerSimOffRoute() {
       isSimDetourMode = true;
 
       if (offBtn) offBtn.textContent = "↪️ 脇道へ逸脱走行中...";
-      document.getElementById("voiceSubtitle").textContent = "↪️ 脇道テスト：交差点を曲がってルートから離れます...";
+      showVoiceToast("↪️ 脇道へ進入中... 35m離れると自動リルートします");
       speakJapanese("脇道へ進入します。ルートから35メートル離れると自動でリルートします。");
     } else {
       if (offBtn) {
@@ -720,27 +749,18 @@ function tickSimulation() {
 }
 
 // ==========================================
-// 7. 右上メニュー開閉＆SOS長押し安全ロック
+// 8. SOS長押し安全ロック
 // ==========================================
-let isMenuOpen = false;
 let sosHoldTimer = null;
-
-function toggleMapMenu(forceState = null) {
-  isMenuOpen = forceState !== null ? forceState : !isMenuOpen;
-  const drawer = document.getElementById("mapMenuDrawer");
-  const btn = document.getElementById("menuToggleBtn");
-  drawer.classList.toggle("open", isMenuOpen);
-  btn.classList.toggle("open", isMenuOpen);
-  btn.textContent = isMenuOpen ? "✕ 閉じる" : "⚙️ メニュー";
-}
 
 function startSosHold() {
   const btn = document.getElementById("sosHoldBtn");
-  btn.classList.add("holding");
-  btn.textContent = "⏳ そのまま長押し...";
+  const title = document.getElementById("sosTileTitle");
+  if (btn) btn.classList.add("holding");
+  if (title) title.textContent = "⏳ そのまま長押し...";
   sosHoldTimer = setTimeout(() => {
     cancelSosHold();
-    toggleMapMenu(false);
+    closeMainDrawer();
     openSosModal();
   }, 1500);
 }
@@ -751,42 +771,41 @@ function cancelSosHold() {
     sosHoldTimer = null;
   }
   const btn = document.getElementById("sosHoldBtn");
-  if (btn) {
-    btn.classList.remove("holding");
-    btn.textContent = "🆘 緊急SOS (長押し)";
-  }
+  const title = document.getElementById("sosTileTitle");
+  if (btn) btn.classList.remove("holding");
+  if (title) title.textContent = "緊急SOS (長押し)";
 }
 
 // ==========================================
-// 8. ゲーム風チュートリアルモード
+// 9. ゲーム風チュートリアルモード
 // ==========================================
 let tutStep = 0;
 const tutorialMissions = [
   {
     badge: "MISSION 1 / 4",
     avatar: "🎧",
-    sub: "STEP 1: INTERCOM CHIME & 2X HIGHWAY",
-    title: "事前チャイム音 ＋ 高速70km/h以上自動2倍",
-    desc: "案内前に「ポーン♪」とチャイムが鳴り、一般道では1000m→500m→200m→100m、時速70km以上の高速道路では自動で2倍距離で車線誘導します！",
-    apiTag: "使用API: Web Speech API ＋ Web Audio API",
+    sub: "STEP 1: TOYOTA-STYLE SIMPLE HUD",
+    title: "走行中は地図と次の1アクションだけ",
+    desc: "走行中の視線移動を最小限にするため、地図画面は極限までシンプルに整理しました。周辺検索・設定・テスト機能はすべて左下の「≡ メニュー」に格納されています！",
+    apiTag: "トヨタ式フローティングHUD ＋ 統合メニュー",
     btnText: "🔔 チャイム＆音声テストを実行して次へ ▶"
   },
   {
     badge: "MISSION 2 / 4",
     avatar: "🛰️",
-    sub: "STEP 2: GPS ACCURACY FILTER & 35m REROUTE",
-    title: "トンネル誤作動防止 ＋ 35m自動リルート",
-    desc: "GPS誤差45m以上のトンネルや高架下では誤リルートを自動ブロック！通常時は35m（高速70m）外れると即座に再計算します。",
+    sub: "STEP 2: GPS ACCURACY FILTER & 2X HIGHWAY",
+    title: "高速70km/h以上自動2倍 ＋ 誤リルート防止",
+    desc: "一般道では1000m→500m→200m→100m、時速70km以上の高速道路では自動で2倍距離で車線誘導！トンネル内のGPS誤差も自動でブロックします。",
     apiTag: "使用API: Geolocation API ＋ Open-Meteo気象API",
     btnText: "📡 GPSと気象データを接続する ▶"
   },
   {
     badge: "MISSION 3 / 4",
     avatar: "📐",
-    sub: "STEP 3: LEAN ANGLE SENSOR",
-    title: "バンク角（リーンアングル）計測起動",
-    desc: "コーナリング中の左右バンク角を計測します。25°以上で「峠マスター」称号が解除されます！",
-    apiTag: "使用API: DeviceOrientation API",
+    sub: "STEP 3: LEAN ANGLE & VOICE CONTROL",
+    title: "ハンズフリー音声指令 ＆ バンク角計測",
+    desc: "右下の「🎙️ 音声で目的地を指示」から声だけでルート検索やガソリンスタンド経由が可能！メニューから拡張メーターをONにするとバンク角も常時表示できます。",
+    apiTag: "使用API: Web Speech API ＋ DeviceOrientation API",
     btnText: "📐 バンク角センサーを有効化する ▶"
   },
   {
@@ -794,8 +813,8 @@ const tutorialMissions = [
     avatar: "🧪",
     sub: "FINAL MISSION: SIMULATION & RIDE",
     title: "実走シミュレーションで動作テスト！",
-    desc: "「🧪 実走テスト」を押すと部屋にいながら仮想バイクで走行テストができます。横画面にも対応！最後にサンプルルートを検索して完了です！",
-    apiTag: "縦横マルチレイアウト＆実走シミュレーター搭載",
+    desc: "「≡ メニュー」内の「実走シミュレーション」を押すと、部屋にいながら仮想バイクで走行や脇道逸脱リルートを試せます。まずはサンプルルートを検索しましょう！",
+    apiTag: "実走シミュレーター＆脇道逸脱テスト搭載",
     btnText: "🚀 サンプルルートを検索して出発する！"
   }
 ];
@@ -828,7 +847,7 @@ function renderTutorialStep() {
 
 function runTutorialStep() {
   if (tutStep === 0) {
-    speakJapanese("インカム接続完了です。案内前のチャイム音と高速2倍モードが有効です。");
+    speakJapanese("インカム接続完了です。地図画面はシンプルに、全機能はメニューに集約されています。");
     tutStep = 1;
     renderTutorialStep();
   } else if (tutStep === 1) {
@@ -849,7 +868,7 @@ function runTutorialStep() {
 }
 
 // ==========================================
-// 9. ベクター地図（昼＆夜間ダーク切替 ＋ ルート線永続復元）
+// 10. ベクター地図（昼＆夜間ダーク切替 ＋ ルート線永続復元）
 // ==========================================
 const map = new maplibregl.Map({
   container: "vectorMap",
@@ -970,23 +989,17 @@ function toggleMapTheme() {
   syncThemeButtonsUI();
   if (isDarkMap) unlockBadge("night_rider");
   const msg = isDarkMap
-    ? "夜間・省電力ダーク地図に切り替えました。"
-    : "昼間の高視認ライト地図に切り替えました。";
-  document.getElementById("voiceSubtitle").textContent = `「${msg}」`;
+    ? "夜間ダーク地図に切り替えました。"
+    : "昼間のライト地図に切り替えました。";
+  showVoiceToast(`🗺️ ${msg}`, 2500);
   speakJapanese(msg);
 }
 
 function syncThemeButtonsUI() {
   const viewport = document.getElementById("mapViewport");
-  const menuBtn = document.getElementById("mapThemeBtn");
-  const quickBtn = document.getElementById("quickThemeBtn");
-
+  const sub = document.getElementById("mapThemeSub");
   viewport.classList.toggle("night-mode", isDarkMap);
-  if (menuBtn) menuBtn.textContent = isDarkMap ? "🌙 地図: 夜間ダーク" : "☀️ 地図: 昼モード";
-  if (quickBtn) {
-    quickBtn.textContent = isDarkMap ? "☀️ 昼マップへ" : "🌙 夜間ダーク";
-    quickBtn.classList.toggle("night-active", isDarkMap);
-  }
+  if (sub) sub.textContent = isDarkMap ? "現在: 夜間ダーク表示" : "現在: 昼ライト表示";
 }
 
 map.on("dragstart", () => {
@@ -995,37 +1008,34 @@ map.on("dragstart", () => {
 
 function togglePitchView() {
   isPitch3D = !isPitch3D;
-  document.getElementById("tiltModeBtn").textContent = isPitch3D ? "📐 視点: ナビ3D" : "📐 視点: 真上2D";
+  const title = document.getElementById("tiltModeTitle");
+  if (title) title.textContent = isPitch3D ? "視点: ナビ3D" : "視点: 真上2D";
   map.easeTo({ pitch: isPitch3D ? 45 : 0, duration: 400 });
 }
 
 function toggleHeadingUp() {
   isHeadingUp = !isHeadingUp;
   const btn = document.getElementById("headingModeBtn");
-  btn.textContent = isHeadingUp ? "🧭 ヘディングUP" : "🧭 ノースUP";
-  btn.classList.toggle("active", isHeadingUp);
+  const title = document.getElementById("headingModeTitle");
+  if (btn) btn.classList.toggle("active", isHeadingUp);
+  if (title) title.textContent = isHeadingUp ? "ヘディングUP" : "ノースUP (北上)";
   map.easeTo({ bearing: isHeadingUp ? currentHeading : 0, duration: 400 });
 }
 
 // ==========================================
-// 10. 大通り優先（狭路回避）ルートオプション
+// 11. 大通り優先（狭路回避）ルートオプション
 // ==========================================
 function toggleMajorRoadMode() {
   isMajorRoadPriority = !isMajorRoadPriority;
   const btn = document.getElementById("majorRoadBtn");
-  btn.classList.toggle("active", isMajorRoadPriority);
-  btn.textContent = isMajorRoadPriority ? "🛣️ 大通り優先" : "🛣️ 標準最短";
-
-  if (!isRouteActive) {
-    document.getElementById("signalLabel").textContent = isMajorRoadPriority
-      ? "📍 フリー走行モード（大通り優先・狭路回避ON）"
-      : "📍 フリー走行モード（標準最短ルート設定）";
-  }
+  const title = document.getElementById("majorRoadTitle");
+  if (btn) btn.classList.toggle("active", isMajorRoadPriority);
+  if (title) title.textContent = isMajorRoadPriority ? "大通り優先: ON" : "大通り優先: OFF";
 
   const msg = isMajorRoadPriority
-    ? "大通り優先モードをオンにしました。細い生活道路を避けて幹線道路を優先します。"
+    ? "大通り優先モードをオンにしました。幹線道路を優先します。"
     : "標準の最短ルートモードに切り替えました。";
-  document.getElementById("voiceSubtitle").textContent = `「${msg}」`;
+  showVoiceToast(`🛣️ ${msg}`, 2800);
   speakJapanese(msg);
 
   if (isRouteActive && document.getElementById("destInput").value.trim()) {
@@ -1067,7 +1077,7 @@ function pickBestRouteForRider(routes) {
 }
 
 // ==========================================
-// 11. 音声コマンド（ハンズフリー目的地＆経由地追加）
+// 12. 音声コマンド（ハンズフリー目的地＆経由地追加）
 // ==========================================
 function startVoiceCommand() {
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1078,8 +1088,8 @@ function startVoiceCommand() {
   }
 
   const btn = document.getElementById("micSearchBtn");
-  btn.classList.add("listening");
-  document.getElementById("voiceSubtitle").textContent = "🎙️ 聞き取り中...「近くのガソリンスタンドに寄る」「大観山へ行く」など話してください";
+  if (btn) btn.classList.add("listening");
+  showVoiceToast("🎙️ 聞き取り中... 目的地や「近くのGSに寄る」と話してください", 6000);
 
   const rec = new SpeechRec();
   rec.lang = "ja-JP";
@@ -1087,20 +1097,20 @@ function startVoiceCommand() {
   rec.maxAlternatives = 1;
 
   rec.onresult = (event) => {
-    btn.classList.remove("listening");
+    if (btn) btn.classList.remove("listening");
     const transcript = event.results[0][0].transcript;
-    document.getElementById("voiceSubtitle").textContent = `🎙️ 認識: 「${transcript}」`;
+    showVoiceToast(`🎙️ 認識: 「${transcript}」`, 3500);
     unlockBadge("voice_pro");
     processVoiceTranscript(transcript);
   };
 
   rec.onerror = () => {
-    btn.classList.remove("listening");
+    if (btn) btn.classList.remove("listening");
     speakJapanese("音声を聞き取れませんでした。もう一度お試しください。");
   };
 
   rec.onend = () => {
-    btn.classList.remove("listening");
+    if (btn) btn.classList.remove("listening");
   };
 
   rec.start();
@@ -1133,7 +1143,7 @@ function processVoiceTranscript(text) {
 }
 
 // ==========================================
-// 12. 気象API＆走行風体感温度計算
+// 13. 気象API＆走行風体感温度計算
 // ==========================================
 async function fetchRealWeather(lat, lng, placeName = null) {
   const now = Date.now();
@@ -1149,9 +1159,6 @@ async function fetchRealWeather(lat, lng, placeName = null) {
       realWindMs = Number(data.current.wind_speed_10m.toFixed(1));
       realPrecipMm = data.current.precipitation;
       if (realPrecipMm > 0) unlockBadge("rain_rider");
-      const elev = data.elevation ? ` (標高${Math.round(data.elevation)}m)` : "";
-      const label = placeName ? `${placeName}${elev}` : `現在地${elev}`;
-      document.getElementById("weatherSpot").textContent = label;
       updateWeatherUI();
     }
   } catch (e) {}
@@ -1166,47 +1173,35 @@ function calcRiderWindChill(tempC, speedKmh, windMs) {
 
 function updateWeatherUI() {
   const chill = calcRiderWindChill(realTempC, currentSpeedKmh, realWindMs);
-  const wBar = document.getElementById("weatherBar");
-  const chillBadge = document.getElementById("chillBadge");
-  const riskTag = document.getElementById("roadRiskTag");
-
   const weatherIcon = realPrecipMm > 0 ? "🌧️" : realTempC <= 8 ? "🌥️" : "☀️";
-  document.getElementById("weatherTemp").textContent = `${weatherIcon} ${realTempC}℃`;
-  chillBadge.textContent = `体感 ${chill}℃`;
 
-  if (chill <= 5) {
-    wBar.classList.add("alert-cold");
-    chillBadge.classList.add("danger");
-  } else {
-    wBar.classList.remove("alert-cold");
-    chillBadge.classList.remove("danger");
-  }
+  const tempEl = document.getElementById("weatherTemp");
+  const chillEl = document.getElementById("chillBadge");
+  const menuSummary = document.getElementById("menuWeatherSummary");
 
-  if (realTempC <= 2 && realPrecipMm > 0) {
-    riskTag.textContent = `❄️ 路面凍結警戒！気温${realTempC}℃ / 風速${realWindMs}m/s`;
-    riskTag.className = "road-risk-tag danger";
-  } else if (realPrecipMm > 0) {
-    riskTag.textContent = `☔ ウェット路面注意 (${realPrecipMm}mm) / 風速${realWindMs}m/s`;
-    riskTag.className = "road-risk-tag warn";
-  } else if (realWindMs >= 7.0) {
-    riskTag.textContent = `🌬️ 強風・横風注意！風速 ${realWindMs}m/s`;
-    riskTag.className = "road-risk-tag warn";
-  } else {
-    riskTag.textContent = `🛣️ 路面状態: ドライ良好 / 風速 ${realWindMs}m/s`;
-    riskTag.className = "road-risk-tag";
+  if (tempEl) tempEl.textContent = `${weatherIcon} ${realTempC}℃`;
+  if (chillEl) chillEl.textContent = `体感${chill}℃`;
+
+  let riskLabel = `路面ドライ良好 / 風速${realWindMs}m/s`;
+  if (realTempC <= 2 && realPrecipMm > 0) riskLabel = `❄️ 路面凍結警戒！風速${realWindMs}m/s`;
+  else if (realPrecipMm > 0) riskLabel = `☔ ウェット路面注意 (${realPrecipMm}mm)`;
+  else if (realWindMs >= 7.0) riskLabel = `🌬️ 強風注意 (風速${realWindMs}m/s)`;
+
+  if (menuSummary) {
+    menuSummary.textContent = `${weatherIcon} ${realTempC}℃（体感 ${chill}℃）・${riskLabel}`;
   }
 }
 
 // ==========================================
-// 13. ルート検索・急カーブ検出・ETA表示・暖簾一覧
+// 14. ルート検索・トヨタ式HUD切替・暖簾一覧
 // ==========================================
 function setNorenOpen(openState) {
   isNorenOpen = openState;
   const wrap = document.getElementById("guidanceDropdownWrap");
   const pill = document.getElementById("listHintPill");
   wrap.classList.toggle("open", isNorenOpen);
-  if (pill && pill.style.display !== "none") {
-    pill.textContent = isNorenOpen ? "📋 閉じる ▴" : "📋 一覧 ▾";
+  if (pill) {
+    pill.textContent = isNorenOpen ? "閉じる ▴" : "一覧 ▾";
   }
 }
 
@@ -1230,16 +1225,14 @@ function renderNorenList() {
   if (activeDestName) {
     subEl.textContent = `${modeTag}「${activeDestName}」${wpTag} 案内全${generatedSteps.length}件`;
   } else {
-    subEl.textContent = "先読みシナリオ一覧（タップで切替・上のカード再タップで収納）";
+    subEl.textContent = "先読みシナリオ一覧（タップで切替）";
   }
 
   const container = document.getElementById("routeStepsContainer");
   container.innerHTML = generatedSteps.map((st, idx) => {
     const isCurrent = idx === currentStepIdx && isRouteActive;
-    const isWarn = st.cardClass === "highlight-amber";
-    const isCurve = st.cardClass === "highlight-red";
     return `
-      <div class="step-row ${isCurrent ? "current" : ""} ${isWarn ? "warn-row" : ""} ${isCurve ? "curve-row" : ""}" onclick="jumpToRouteStep(${idx})">
+      <div class="step-row ${isCurrent ? "current" : ""}" onclick="jumpToRouteStep(${idx})">
         <div class="step-turn-badge">${st.icon || "↑"}</div>
         <div class="step-body">
           <div class="step-top-line">
@@ -1281,6 +1274,7 @@ function updateEtaDisplay(distMeters, durationSeconds) {
   etaPill.textContent = `残${kmStr}km・${hh}:${mm}着`;
 }
 
+// トヨタ式：待機中（検索バー表示・案内カード非表示）へ戻す
 function resetToStandbyMode() {
   if (isSimActive) stopSimulationMode();
   setNorenOpen(false);
@@ -1298,34 +1292,36 @@ function resetToStandbyMode() {
   if (destMarker) { destMarker.remove(); destMarker = null; }
   if (waypointMarker) { waypointMarker.remove(); waypointMarker = null; }
 
-  const card = document.getElementById("guidanceCard");
-  card.className = "guidance-card standby";
-  document.getElementById("listHintPill").style.display = "none";
-  document.getElementById("etaPill").style.display = "none";
-  document.getElementById("signalLabel").textContent = isMajorRoadPriority
-    ? "📍 フリー走行モード（大通り優先・狭路回避ON）"
-    : "📍 フリー走行モード（標準最短ルート設定）";
-  document.getElementById("signalDots").innerHTML = "";
-  document.getElementById("distTag").textContent = "STANDBY";
-  document.getElementById("actionHeadline").textContent = "上の検索欄か🎙️音声で目的地を入力して出発";
-  document.getElementById("laneGuide").innerHTML =
-    `<div class="lane-box standby-msg" id="standbySubMsg"></div>`;
-  updateStandbyConfigCaption();
+  document.getElementById("mapViewport").classList.remove("nav-active");
+  document.getElementById("searchBarWrap").style.display = "flex";
+  document.getElementById("guidanceDropdownWrap").style.display = "none";
 
-  const toast = document.getElementById("intercomToast");
-  toast.classList.remove("active-nav");
-  document.getElementById("voiceSubtitle").textContent = "「近くのガソリンスタンドに寄る」など音声指令にも対応しています。";
+  const actionBtn = document.getElementById("mainActionBtn");
+  actionBtn.classList.remove("end-nav-mode");
+  document.getElementById("mainActionIcon").textContent = "🎙️";
+  document.getElementById("mainActionLabel").textContent = "音声で目的地を指示";
+}
 
-  const mainBtn = document.getElementById("mainNextBtn");
-  mainBtn.classList.remove("primary");
-  mainBtn.classList.add("standby-btn");
-  document.getElementById("mainNextLabel").textContent = "🎙️ 音声指令";
-  document.getElementById("mainNextSub").textContent = "目的地・経由地";
+// トヨタ式：案内中（検索バーを隠し、次の1アクションカードだけ表示）へ切替
+function activateNavModeUI() {
+  isRouteActive = true;
+  document.getElementById("mapViewport").classList.add("nav-active");
+  document.getElementById("searchBarWrap").style.display = "none";
+  document.getElementById("guidanceDropdownWrap").style.display = "block";
 
-  const goBtn = document.getElementById("routeActionBtn");
-  goBtn.textContent = "検索";
-  goBtn.classList.remove("cancel-mode");
-  goBtn.onclick = searchAndRoute;
+  const actionBtn = document.getElementById("mainActionBtn");
+  actionBtn.classList.add("end-nav-mode");
+  document.getElementById("mainActionIcon").textContent = "🏁";
+  document.getElementById("mainActionLabel").textContent = "案内を終了する";
+}
+
+function handleBottomPrimaryBtn() {
+  if (isRouteActive) {
+    resetToStandbyMode();
+    speakJapanese("ルート案内を終了しました。");
+  } else {
+    startVoiceCommand();
+  }
 }
 
 async function searchAndRoute(isReroute = false) {
@@ -1339,8 +1335,8 @@ async function searchAndRoute(isReroute = false) {
 
   if (!isReroute) {
     const policyLabel = isMajorRoadPriority ? "大通り優先で" : "";
-    speakJapanese(`${query}まで${policyLabel}ツーリングルートを検索します。`);
-    document.getElementById("actionHeadline").textContent = `「${query}」へ${policyLabel}計算中...`;
+    speakJapanese(`${query}まで${policyLabel}ルートを検索します。`);
+    showVoiceToast(`🔍 「${query}」へ${policyLabel}ルート計算中...`, 4000);
   }
 
   try {
@@ -1427,7 +1423,7 @@ async function searchAndRoute(isReroute = false) {
         (b, c) => b.extend(c),
         new maplibregl.LngLatBounds(routeCoordinates[0], routeCoordinates[0])
       );
-      map.fitBounds(bounds, { padding: 50, pitch: 20 });
+      map.fitBounds(bounds, { padding: 60, pitch: 20 });
 
       setTimeout(() => {
         if (isRouteActive && !autoFollow) {
@@ -1452,25 +1448,6 @@ async function searchAndRoute(isReroute = false) {
       resetToStandbyMode();
     }
   }
-}
-
-function activateNavModeUI() {
-  isRouteActive = true;
-  document.getElementById("intercomToast").classList.add("active-nav");
-  const pill = document.getElementById("listHintPill");
-  pill.style.display = "inline-block";
-  pill.textContent = isNorenOpen ? "📋 閉じる ▴" : "📋 一覧 ▾";
-
-  const mainBtn = document.getElementById("mainNextBtn");
-  mainBtn.classList.remove("standby-btn");
-  mainBtn.classList.add("primary");
-  document.getElementById("mainNextLabel").textContent = "▶ 次の案内へ";
-  document.getElementById("mainNextSub").textContent = "高速2倍自動連動";
-
-  const goBtn = document.getElementById("routeActionBtn");
-  goBtn.textContent = "終了";
-  goBtn.classList.add("cancel-mode");
-  goBtn.onclick = resetToStandbyMode;
 }
 
 function buildRiderProactiveSteps(osrmSteps, destName, totalDistMeters) {
@@ -1598,7 +1575,7 @@ function buildRiderProactiveSteps(osrmSteps, destName, totalDistMeters) {
       signals: 0,
       signalText: `${destName}へ案内開始`,
       dist: `総距離 ${totalKm}km`,
-      headline: "道なり直進！体感温度と横風に注意",
+      headline: "道なり直進！安全運転で出発しましょう",
       cardClass: "highlight-cyan",
       location: null,
       lanes: [{ text: "↑", state: "" }, { text: "↑ 直進", state: "recommended" }, { text: "↑", state: "" }],
@@ -1630,13 +1607,15 @@ function applyGeneratedStep(idx, speak = true) {
     `<div class="lane-box ${l.state}">${l.text}</div>`
   ).join("");
 
-  document.getElementById("voiceSubtitle").textContent = `「${st.voice}」`;
   if (isNorenOpen) renderNorenList();
-  if (speak) speakJapanese(st.voice);
+  if (speak) {
+    showVoiceToast(st.voice);
+    speakJapanese(st.voice);
+  }
 }
 
 // ==========================================
-// 14. 4段階シビア車線誘導（高速70km/h以上は自動2倍）＆ GPS精度フィルタ付リルート
+// 15. 4段階シビア車線誘導（高速70km/h以上は自動2倍）＆ GPS精度フィルタ付リルート
 // ==========================================
 function evaluateLiveNavigation(lat, lng, speedKmh, gpsAccuracyM = 10) {
   if (!isRouteActive || generatedSteps.length === 0) return;
@@ -1666,22 +1645,22 @@ function evaluateLiveNavigation(lat, lng, speedKmh, gpsAccuracyM = 10) {
     if (distM <= eff.s1 && distM > eff.s2 && !curStep._announcedStage1) {
       curStep._announcedStage1 = true;
       const msg = `およそ${formatJapaneseMeters(eff.s1)}先、${action}です。今のうちに${laneMsg}。`;
-      document.getElementById("voiceSubtitle").textContent = `「${msg}」`;
+      showVoiceToast(msg);
       speakJapanese(msg);
     } else if (distM <= eff.s2 && distM > eff.s3 && !curStep._announcedStage2) {
       curStep._announcedStage2 = true;
       const msg = `あと${formatJapaneseMeters(eff.s2)}で${action}です。${laneMsg}。`;
-      document.getElementById("voiceSubtitle").textContent = `「${msg}」`;
+      showVoiceToast(msg);
       speakJapanese(msg);
     } else if (distM <= eff.s3 && distM > eff.s4 && !curStep._announcedStage3) {
       curStep._announcedStage3 = true;
       const msg = `あと${formatJapaneseMeters(eff.s3)}、${action}の準備をしてください。`;
-      document.getElementById("voiceSubtitle").textContent = `「${msg}」`;
+      showVoiceToast(msg);
       speakJapanese(msg);
     } else if (distM <= eff.s4 && distM > passThreshold && !curStep._announcedStage4) {
       curStep._announcedStage4 = true;
       const msg = `まもなく${formatJapaneseMeters(eff.s4)}先、${action}です。`;
-      document.getElementById("voiceSubtitle").textContent = `「${msg}」`;
+      showVoiceToast(msg);
       speakJapanese(msg);
     } else if (distM <= passThreshold && currentStepIdx < generatedSteps.length - 1) {
       currentStepIdx++;
@@ -1707,7 +1686,7 @@ function evaluateLiveNavigation(lat, lng, speedKmh, gpsAccuracyM = 10) {
         offRouteStreakCount = 0;
         lastRerouteTime = Date.now();
         const msg = `ルートから${Math.round(minDistM)}メートル外れました。現在地から再計算します。`;
-        document.getElementById("voiceSubtitle").textContent = `🔄 ${msg}`;
+        showVoiceToast(`🔄 ${msg}`);
         speakJapanese(msg);
         searchAndRoute(true);
       }
@@ -1718,7 +1697,7 @@ function evaluateLiveNavigation(lat, lng, speedKmh, gpsAccuracyM = 10) {
 }
 
 // ==========================================
-// 15. 周辺スポット検索＆経由地組み込み (Overpass API)
+// 16. 周辺スポット検索＆経由地組み込み (Overpass API)
 // ==========================================
 async function searchNearbyPOI(type, setAsWaypoint = false) {
   setNorenOpen(false);
@@ -1780,7 +1759,7 @@ async function searchNearbyPOI(type, setAsWaypoint = false) {
 }
 
 // ==========================================
-// 16. マイガレージ（案内設定・お気に入り・履歴・称号）
+// 17. マイガレージ（案内設定・お気に入り・履歴・称号）
 // ==========================================
 function openGarageModal(tab = "settings") {
   switchGarageTab(tab);
@@ -1905,7 +1884,7 @@ function resetTripLog() {
 }
 
 // ==========================================
-// 17. 実GPS・ジャイロ・画面スリープ防止
+// 18. 実GPS・ジャイロ・画面スリープ防止
 // ==========================================
 async function requestWakeLock() {
   try {
@@ -1935,7 +1914,7 @@ function startOrientationListener() {
     if (absLean >= 25) unlockBadge("corner_25");
 
     document.getElementById("leanVal").textContent = `${dir}${absLean}°`;
-    document.getElementById("leanMax").textContent = `MAX L${maxLeanLeft}° / R${maxLeanRight}°`;
+    document.getElementById("leanMax").textContent = `(L${maxLeanLeft}/R${maxLeanRight})`;
   });
 }
 
@@ -1952,10 +1931,10 @@ function toggleGPS() {
     watchId = null;
     isGpsActive = false;
     isHighwaySpeedMode = false;
-    updateSpeedModeHUD(0);
-    document.getElementById("gpsToggleBtn").classList.remove("gps-on");
-    document.getElementById("gpsBtnLabel").textContent = "📡 GPS開始";
-    document.getElementById("gpsBtnSub").textContent = "自動案内＆リルート";
+    updateSpeedModeHUD();
+    document.getElementById("gpsToggleBtn").classList.remove("active");
+    document.getElementById("gpsBtnLabel").textContent = "実車GPS: 待機中";
+    document.getElementById("gpsBtnSub").textContent = "タップで測位開始";
     document.getElementById("gpsDot").className = "gps-status-dot";
     document.getElementById("gpsStatusText").textContent = "GPS停止中";
     return;
@@ -1990,7 +1969,7 @@ function toggleGPS() {
 }
 
 // ==========================================
-// 18. ユーティリティ・デモ・モーダル制御
+// 19. ユーティリティ・デモ・モーダル制御
 // ==========================================
 function haversineKm(lat1, lon1, lat2, lon2) {
   const R = 6371;
@@ -2048,24 +2027,10 @@ function selectScenario(idx) {
   generatedSteps = demoScenarios;
   currentStepIdx = idx;
   activateNavModeUI();
-  document.querySelectorAll(".chip-btn").forEach(b => {
-    if (b.id !== "quickThemeBtn" && b.id !== "quickSimBtn") b.classList.remove("active");
-  });
-  const btn = document.getElementById(`demoBtn${idx}`);
-  if (btn) btn.classList.add("active");
   applyGeneratedStep(idx, true);
 }
 
-function handleMainLeftBtn() {
-  if (!isRouteActive || generatedSteps.length === 0) {
-    startVoiceCommand();
-    return;
-  }
-  currentStepIdx = (currentStepIdx + 1) % generatedSteps.length;
-  applyGeneratedStep(currentStepIdx, true);
-}
-
-const bikeClasses = ["🏍️ 中型(400cc)", "🏍️ 大型(750cc+)", "🛵 原付二種(125cc)"];
+const bikeClasses = ["中型 (400cc)", "大型 (750cc+)", "原付二種 (125cc)"];
 let bikeClassIdx = 0;
 function cycleBikeClass() {
   bikeClassIdx = (bikeClassIdx + 1) % bikeClasses.length;
@@ -2073,8 +2038,8 @@ function cycleBikeClass() {
   document.getElementById("bikeClassLabel").textContent = label;
   const msg = bikeClassIdx === 2
     ? "原付二種モードに切り替えました。高速道路と自動車専用道を自動で回避します。"
-    : `${label.replace(/^.\s/, "")}モードに設定しました。`;
-  document.getElementById("voiceSubtitle").textContent = `「${msg}」`;
+    : `${label}モードに設定しました。`;
+  showVoiceToast(`🏍️ ${msg}`, 2800);
   speakJapanese(msg);
 
   if (isRouteActive && document.getElementById("destInput").value.trim()) {
@@ -2104,7 +2069,7 @@ function closeModals() {
 }
 
 // ==========================================
-// 19. 画面回転（縦⇔横）時のマップ再描画＆追従補正
+// 20. 画面回転（縦⇔横）時のマップ再描画＆追従補正
 // ==========================================
 function handleViewportResize() {
   setTimeout(() => {
@@ -2121,7 +2086,7 @@ window.addEventListener("resize", handleViewportResize);
 window.addEventListener("orientationchange", handleViewportResize);
 
 // ==========================================
-// 20. 初期起動処理
+// 21. 初期起動処理
 // ==========================================
 resetToStandbyMode();
 syncThemeButtonsUI();
