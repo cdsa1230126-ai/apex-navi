@@ -5,27 +5,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black" />
-  <meta name="apple-mobile-web-app-title" content="APEX NAVI" />
+  <meta name="apple-mobile-web-app-title" content="あなせナビ" />
   <meta name="theme-color" content="#080c14" />
-  <title>APEX NAVI - Rider OS</title>
+  <title>あなせナビ - あなたと成長するAIナビ</title>
 
-  <!-- PWA Manifest & アイコン -->
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%23080c14'/%3E%3Ccircle cx='96' cy='96' r='68' fill='%2300b0ff' fill-opacity='0.2' stroke='%2300e676' stroke-width='8'/%3E%3Ctext x='96' y='118' font-size='78' text-anchor='middle'%3E%F0%9F%8F%8D%EF%B8%8F%3C/text%3E%3C/svg%3E" />
 
-  <!-- MapLibre GL JS -->
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- 主役：画面いっぱいに広がるベクター地図 -->
     <main class="map-viewport" id="mapViewport">
       <div id="vectorMap"></div>
 
       <!-- ====== 上部フローティングエリア ====== -->
       <div class="top-hud-stack">
-        <!-- 1. 待機中のみ表示されるシンプル検索バー＋オートコンプリート -->
+        <!-- 1. 待機中：シンプル検索バー＋オートコンプリート -->
         <div class="search-section-wrap" id="searchBarWrap">
           <div class="search-bar-row">
             <div class="search-pill-box">
@@ -44,57 +41,66 @@
             </div>
             <button class="route-go-btn" id="routeActionBtn" onclick="searchAndRoute()">案内開始</button>
           </div>
-          <!-- 検索候補オートコンプリート -->
           <div class="autocomplete-dropdown" id="autocompleteList" style="display:none;"></div>
         </div>
 
-        <!-- 複数経由地チップバー（経由地が1つ以上あるときに表示） -->
+        <!-- 複数経由地チップバー -->
         <div class="waypoints-strip" id="waypointsStrip" style="display:none;"></div>
 
-        <!-- 2. ルート案内中のみ浮かび上がる次の1アクション＋次の次予告カード -->
+        <!-- 2. 案内中：0.3秒で直感理解できる「巨大アイコン＋風景表現＋アプローチバー」HUD -->
         <div class="guidance-dropdown-wrap" id="guidanceDropdownWrap" style="display:none;">
           <section class="guidance-card clickable highlight-green" id="guidanceCard" onclick="toggleRouteDropdown()">
-            <div class="guidance-top">
-              <div class="signal-counter">
-                <span id="signalLabel">この先で右折</span>
-                <div class="signal-dots" id="signalDots"></div>
+            <div class="hero-hud-row">
+              <!-- 左：一瞥で方向・危険がわかる巨大アイコン -->
+              <div class="hero-turn-box" id="heroTurnBox">
+                <div class="hero-turn-icon" id="heroTurnIcon">↱</div>
+                <div class="hero-turn-word" id="heroTurnWord">右折</div>
               </div>
-              <div class="guidance-right-meta">
-                <span class="offline-tile-pill" id="offlineTileBadge" style="display:none;">📥圏外OK</span>
-                <span class="eta-pill" id="etaPill">到着 --:--</span>
-                <span class="dist-tag" id="distTag">あと 500m</span>
-                <span class="list-hint-pill" id="listHintPill">一覧 ▾</span>
-              </div>
-            </div>
-            <div class="action-headline" id="actionHeadline">
-              今のうちに一番右の車線へ移動
-            </div>
-            <div class="lane-guide" id="laneGuide"></div>
 
-            <!-- 次の次（THEN）予告サブバー -->
-            <div class="next-step-preview" id="nextStepPreview">
-              <span class="next-badge">その次</span>
-              <span class="next-ico" id="nextStepIcon">↱</span>
-              <span class="next-txt" id="nextStepText">その先で右折</span>
-              <span class="next-dist" id="nextStepDist">約 300m先</span>
+              <!-- 右：風景ベースのタイミング表現 ＋ やさしい一言 ＋ 車線ガイド -->
+              <div class="hero-info-col">
+                <div class="hero-top-meta">
+                  <span class="landmark-timing" id="landmarkTiming">次の交差点を右折</span>
+                  <span class="eta-compact" id="etaPill">10:49着</span>
+                </div>
+                <div class="action-headline" id="actionHeadline">
+                  落ち着いて右車線へ寄りましょう
+                </div>
+                <div class="lane-guide" id="laneGuide"></div>
+              </div>
+            </div>
+
+            <!-- メートル感覚に頼らない視覚アプローチゲージ（近づくほどバーが縮み色が変化） -->
+            <div class="approach-gauge-wrap">
+              <div class="approach-bar-track">
+                <div class="approach-bar-fill" id="approachBarFill" style="width: 100%;"></div>
+              </div>
+              <span class="approach-dist-sub" id="distTag">500m</span>
+            </div>
+
+            <!-- 連続分岐（曲がった直後に次のアクションがある場合のみ自動出現） -->
+            <div class="next-step-preview" id="nextStepPreview" style="display:none;">
+              <span class="next-badge">そのすぐ先</span>
+              <span class="next-ico" id="nextStepIcon">↰</span>
+              <span class="next-txt" id="nextStepText">左折があります（早めに車線意識）</span>
             </div>
           </section>
 
-          <!-- カードタップで開く行程一覧（暖簾ドロワー） -->
+          <!-- カードタップで開く全行程リスト（暖簾ドロワー） -->
           <div class="noren-dropdown" id="routeNorenDropdown">
             <div class="noren-caption" id="routeListSub">タップするとその地点へ移動＆音声再生</div>
             <div class="route-steps-scroll" id="routeStepsContainer"></div>
           </div>
         </div>
 
-        <!-- 3. インカム発話時だけ一時的に出る控えめな字幕トースト -->
+        <!-- 3. AI助手席の控えめな字幕トースト -->
         <div class="intercom-toast" id="intercomToast">
           <span style="font-size:15px;flex-shrink:0;">🎧</span>
-          <span id="voiceSubtitle">音声案内スタンバイ完了</span>
+          <span id="voiceSubtitle">あなせナビ スタンバイ完了</span>
         </div>
       </div>
 
-      <!-- ====== マップ上の最小限フローティングボタン ====== -->
+      <!-- ====== マップ上の最小限フローティングボタン（左下スピードメーターは完全廃止） ====== -->
       <div class="map-floating-right">
         <button class="floating-pill-btn following" id="recenterBtn" onclick="recenterMap()">🎯 追従中</button>
         <button class="floating-pill-btn rain-btn" id="rainLockQuickBtn" onclick="enableRainLock()">💧 レインロック</button>
@@ -109,18 +115,11 @@
         </div>
       </div>
 
-      <!-- 左下：シンプル速度メーター（メニューのすぐ上） -->
-      <div class="gps-speed-hud" id="speedHud" onclick="openGarageModal('settings')">
-        <div class="highway-badge" id="highwayBadge" style="display:none;">2倍案内</div>
-        <div class="speed-val" id="speedVal">0</div>
-        <div class="speed-unit" id="speedUnit">km/h</div>
-      </div>
-
-      <!-- 右下：GPS/走行ステータス（オプションHUD ON時のみ表示） -->
-      <div class="gps-coord-hud" id="gpsDetailHud" style="display:none;" onclick="openGarageModal('log')">
+      <!-- 右下：GPS/学習ステータス（拡張メーターON時のみ表示） -->
+      <div class="gps-coord-hud" id="gpsDetailHud" style="display:none;" onclick="openGarageModal('ai')">
         <div><span class="gps-status-dot" id="gpsDot"></span><span id="gpsStatusText">GPS未接続</span></div>
         <div id="tripSummaryText">0.0km / 00:00</div>
-        <div id="headingText">方位 --° / 標高 --m</div>
+        <div id="aiLearningMiniText">🧠 学習記録: 待機中</div>
       </div>
 
       <!-- 実走シミュレーション操作パネル（テスト起動中のみ表示） -->
@@ -140,7 +139,7 @@
         </div>
       </div>
 
-      <!-- ====== 下部2ボタンバー ====== -->
+      <!-- ====== 下部2ボタンバー（地図の視界を邪魔しない最小構成） ====== -->
       <div class="bottom-dock">
         <button class="dock-btn menu-btn" onclick="openMainDrawer()">
           <span class="dock-icon">≡</span>
@@ -178,13 +177,45 @@
       <div class="sheet-handle"></div>
       <div class="sheet-header">
         <div>
-          <div class="sheet-title">APEX NAVI メニュー</div>
+          <div class="sheet-title">あなせナビ メニュー</div>
           <div class="sheet-weather-sub" id="menuWeatherSummary">☀️ 16℃（体感 11℃）・路面ドライ良好</div>
         </div>
         <button class="sheet-close-btn" onclick="closeMainDrawer()">✕</button>
       </div>
 
       <div class="sheet-scroll">
+        <div class="menu-sec-label">AI助手席サポート・ルート方針（初心者安心設計）</div>
+        <div class="menu-grid-2">
+          <button class="tile-btn wide active" id="aiPersonaBtn" onclick="cycleAiPersona()">
+            <span class="tile-ico" id="aiPersonaIcon">🌱</span>
+            <div class="tile-info">
+              <div class="tile-txt" id="aiPersonaTitle">AI: 初心者やさしい</div>
+              <div class="tile-sub" id="aiPersonaSub">早め先読み・安心トーン案内</div>
+            </div>
+          </button>
+          <button class="tile-btn wide active" id="routePolicyBtn" onclick="cycleRoutePolicy()">
+            <span class="tile-ico" id="routePolicyIcon">🛣️</span>
+            <div class="tile-info">
+              <div class="tile-txt" id="routePolicyTitle">道選び: 広い道優先</div>
+              <div class="tile-sub" id="routePolicySub">細い生活道路を回避</div>
+            </div>
+          </button>
+          <button class="tile-btn wide" onclick="cycleBikeClass()">
+            <span class="tile-ico">🏍️</span>
+            <div class="tile-info">
+              <div class="tile-txt" id="bikeClassLabel">中型 (400cc)</div>
+              <div class="tile-sub">排気量・規制ルート判定</div>
+            </div>
+          </button>
+          <button class="tile-btn wide" id="gpsToggleBtn" onclick="toggleGPS()">
+            <span class="tile-ico">📡</span>
+            <div class="tile-info">
+              <div class="tile-txt" id="gpsBtnLabel">実車GPS: 待機中</div>
+              <div class="tile-sub" id="gpsBtnSub">タップで測位開始</div>
+            </div>
+          </button>
+        </div>
+
         <div class="menu-sec-label">周辺立ち寄り・ライダー専用スポット検索</div>
         <div class="menu-grid-3">
           <button class="tile-btn" onclick="closeMainDrawer(); searchNearbyPOI('fuel', true)">
@@ -213,34 +244,13 @@
           </button>
         </div>
 
-        <div class="menu-sec-label">ルート方針・走行モード・省電力</div>
+        <div class="menu-sec-label">表示・省電力・レインロック</div>
         <div class="menu-grid-2">
-          <button class="tile-btn wide active" id="routePolicyBtn" onclick="cycleRoutePolicy()">
-            <span class="tile-ico" id="routePolicyIcon">🛣️</span>
-            <div class="tile-info">
-              <div class="tile-txt" id="routePolicyTitle">方針: 大通り優先</div>
-              <div class="tile-sub" id="routePolicySub">細い生活道路を回避</div>
-            </div>
-          </button>
-          <button class="tile-btn wide" onclick="cycleBikeClass()">
-            <span class="tile-ico">🏍️</span>
-            <div class="tile-info">
-              <div class="tile-txt" id="bikeClassLabel">中型 (400cc)</div>
-              <div class="tile-sub">排気量・規制ルート判定</div>
-            </div>
-          </button>
-          <button class="tile-btn wide" id="gpsToggleBtn" onclick="toggleGPS()">
-            <span class="tile-ico">📡</span>
-            <div class="tile-info">
-              <div class="tile-txt" id="gpsBtnLabel">実車GPS: 待機中</div>
-              <div class="tile-sub" id="gpsBtnSub">タップで測位開始</div>
-            </div>
-          </button>
           <button class="tile-btn wide" id="ecoThermalBtn" onclick="toggleEcoThermalMode()">
             <span class="tile-ico">🌡️</span>
             <div class="tile-info">
               <div class="tile-txt" id="ecoThermalTitle">熱暴走抑制: OFF</div>
-              <div class="tile-sub">夏場・省電力レンダリング</div>
+              <div class="tile-sub">スマホ発熱・電池消耗防止</div>
             </div>
           </button>
           <button class="tile-btn wide" id="mapThemeBtn" onclick="toggleMapTheme()">
@@ -264,17 +274,17 @@
               <div class="tile-sub">進行方向上 / 北上固定</div>
             </div>
           </button>
-          <button class="tile-btn wide" onclick="closeMainDrawer(); enableRainLock()">
-            <span class="tile-ico">💧</span>
-            <div class="tile-info">
-              <div class="tile-txt">レインロック開始</div>
-              <div class="tile-sub">雨滴による画面誤作動防止</div>
-            </div>
-          </button>
         </div>
 
-        <div class="menu-sec-label">マイガレージ・愛車管理・ルート保存</div>
+        <div class="menu-sec-label">マイガレージ・AI成長ログ・愛車管理</div>
         <div class="menu-grid-2">
+          <button class="tile-btn wide" onclick="closeMainDrawer(); openGarageModal('ai')">
+            <span class="tile-ico">🧠</span>
+            <div class="tile-info">
+              <div class="tile-txt">AI学習・運転成長</div>
+              <div class="tile-sub" id="menuAiSub">疲労傾向・道路学習・PC出力</div>
+            </div>
+          </button>
           <button class="tile-btn wide" onclick="closeMainDrawer(); openGarageModal('vehicle')">
             <span class="tile-ico">🔧</span>
             <div class="tile-info">
@@ -293,14 +303,7 @@
             <span class="tile-ico">🎛️</span>
             <div class="tile-info">
               <div class="tile-txt">案内距離・音声設定</div>
-              <div class="tile-sub">1000m誘導・高速2倍・BT維持</div>
-            </div>
-          </button>
-          <button class="tile-btn wide" onclick="closeMainDrawer(); openGarageModal('log')">
-            <span class="tile-ico">📊</span>
-            <div class="tile-info">
-              <div class="tile-txt">走行ログ・称号</div>
-              <div class="tile-sub">履歴・最高速・実績バッジ</div>
+              <div class="tile-sub">案内タイミング・話速・BT維持</div>
             </div>
           </button>
         </div>
@@ -311,7 +314,7 @@
             <span class="tile-ico">📟</span>
             <div class="tile-info">
               <div class="tile-txt" id="extraHudTitle">拡張メーター: OFF</div>
-              <div class="tile-sub">バンク角・気象・航続距離</div>
+              <div class="tile-sub">バンク角・気象・GPS学習詳細</div>
             </div>
           </button>
           <button class="tile-btn wide sim-tile" id="quickSimBtn" onclick="closeMainDrawer(); toggleSimulationMode()">
@@ -374,38 +377,85 @@
         <div class="tut-bar" id="tutBar3"></div>
       </div>
       <div class="tut-character">
-        <div class="tut-avatar" id="tutAvatar">🎧</div>
+        <div class="tut-avatar" id="tutAvatar">🌱</div>
         <div>
-          <div class="tut-sub" id="tutSub">RIDER NAVIGATION SETUP</div>
-          <div class="tut-title" id="tutTitle">インカム音声ガイダンス起動</div>
+          <div class="tut-sub" id="tutSub">ANASE NAVI - AI CO-PILOT</div>
+          <div class="tut-title" id="tutTitle">あなたと成長する優しいAI助手席</div>
         </div>
       </div>
       <div class="tut-desc" id="tutDesc">
-        走行中の視線移動を最小限にするため、地図画面は極限までシンプルに設計されています。すべての機能は左下の「≡ メニュー」から呼び出せます！
-        <div class="tut-api-pill" id="tutApiTag">シンプルHUD ＋ 全機能統合メニュー</div>
+        「あと300m」と数字で言われても距離感が掴みにくい悩みを解決！巨大な方向アイコン・近づくほど縮む視覚バー・「次の信号を右」の優しい声で、初めての道でも焦らず走れます。
+        <div class="tut-api-pill" id="tutApiTag">0.3秒直感HUD ＋ 風景タイミング案内</div>
       </div>
-      <button class="tut-action-btn" id="tutActionBtn" onclick="runTutorialStep()">🔊 チャイム＆音声テストを実行して次へ ▶</button>
+      <button class="tut-action-btn" id="tutActionBtn" onclick="runTutorialStep()">🔔 やさしい音声案内テストをして次へ ▶</button>
     </div>
   </div>
 
-  <!-- マイガレージ・ナビ距離＆音声・愛車メンテ・ルート＆GPX・履歴モーダル -->
+  <!-- マイガレージ・AI学習成長・愛車メンテ・ルート・履歴モーダル -->
   <div class="modal-backdrop" id="garageModal" onclick="if(event.target===this) closeModals()">
     <div class="modal-card modal-tall">
       <div class="modal-title">
-        <span>🏠 マイガレージ ＆ コックピット設定</span>
+        <span>🏠 マイガレージ ＆ AI成長レポート</span>
         <button class="sheet-close-btn" onclick="closeModals()">✕</button>
       </div>
 
       <div class="modal-tabs five-tabs">
-        <button class="tab-btn active" id="tabBtnSettings" onclick="switchGarageTab('settings')">🎛️ 案内・音声</button>
+        <button class="tab-btn active" id="tabBtnAi" onclick="switchGarageTab('ai')">🧠 AI成長</button>
+        <button class="tab-btn" id="tabBtnSettings" onclick="switchGarageTab('settings')">🎛️ 案内・音声</button>
         <button class="tab-btn" id="tabBtnVehicle" onclick="switchGarageTab('vehicle')">🔧 愛車管理</button>
         <button class="tab-btn" id="tabBtnFav" onclick="switchGarageTab('fav')">🗺️ 地点/GPX</button>
-        <button class="tab-btn" id="tabBtnLog" onclick="switchGarageTab('log')">📊 履歴</button>
-        <button class="tab-btn" id="tabBtnBadge" onclick="switchGarageTab('badge')">🏆 称号</button>
+        <button class="tab-btn" id="tabBtnLog" onclick="switchGarageTab('log')">📊 履歴/称号</button>
       </div>
 
-      <!-- 1. 案内距離・音声・Bluetooth維持設定 -->
-      <div class="tab-pane active" id="paneSettings">
+      <!-- 1. AI学習・運転成長レポート（軽量ログ＆PC後解析JSON出力） -->
+      <div class="tab-pane active" id="paneAi">
+        <div class="scroll-box">
+          <div class="setting-group highway-box">
+            <div class="setting-head">
+              <span>🌱 AIパーソナル成長度（軽量データ学習）</span>
+              <span class="setting-val" id="aiGrowthLevelText">Lv.1 学習中</span>
+            </div>
+            <div class="setting-hint" id="aiPersonalAdviceText">
+              走行中の急減速・コーナリング・休憩間隔をスマホ負荷ゼロで自動記録し、あなた専用の「怖くないルート・休憩提案」を育てます。
+            </div>
+          </div>
+
+          <div class="stat-grid">
+            <div class="stat-box">
+              <div class="num" id="aiEaseScoreVal" style="color:var(--accent-green);">98 点</div>
+              <div class="lbl">安心・スムーズ度</div>
+            </div>
+            <div class="stat-box">
+              <div class="num" id="aiHardBrakeVal">0 回</div>
+              <div class="lbl">急減速（ヒヤリ）検知</div>
+            </div>
+            <div class="stat-box">
+              <div class="num" id="aiRestCountVal">0 回</div>
+              <div class="lbl">自動検知した休憩</div>
+            </div>
+            <div class="stat-box">
+              <div class="num" id="aiLearnedKmVal">0.0 km</div>
+              <div class="lbl">AI累積学習距離</div>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-head">
+              <span>💻 PC後解析用 軽量テレメトリ出力（JSON）</span>
+            </div>
+            <div class="setting-hint" style="margin-bottom:8px;">
+              スマホに重いAIを載せず、記録したGPS・方位・急減速・休憩イベントをPC（Python/YOLO/道路DB）へ渡して解析できます。
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="modal-action-btn btn-cyan" style="margin-top:0;height:38px;font-size:12px;" onclick="exportAiTelemetryJSON()">📤 学習データJSON出力</button>
+              <button class="modal-action-btn btn-slate" style="margin-top:0;height:38px;font-size:12px;" onclick="resetAiLearningData()">データ初期化</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. 案内距離・音声・Bluetooth維持設定 -->
+      <div class="tab-pane" id="paneSettings">
         <div class="scroll-box settings-scroll">
           <div class="setting-group highway-box">
             <div class="setting-head" style="margin-bottom:4px;">
@@ -428,9 +478,9 @@
             </div>
             <div class="setting-head" style="margin-top:6px;">
               <span>🗣️ 読み上げスピード（話速）</span>
-              <span class="setting-val" id="valVoiceRate">1.10倍</span>
+              <span class="setting-val" id="valVoiceRate">1.05倍</span>
             </div>
-            <input type="range" class="nav-slider" id="sliderVoiceRate" min="0.8" max="1.5" step="0.05" value="1.10" oninput="onSettingSliderChange()" />
+            <input type="range" class="nav-slider" id="sliderVoiceRate" min="0.8" max="1.5" step="0.05" value="1.05" oninput="onSettingSliderChange()" />
 
             <div class="setting-head" style="margin-top:4px;">
               <span>🎵 声の高さ（ピッチ）</span>
@@ -441,7 +491,7 @@
 
           <div class="setting-group">
             <div class="setting-head">
-              <span>① 車線誘導（1回目・一般道基準）</span>
+              <span>① 早め車線準備（1回目・一般道基準）</span>
               <span class="setting-val" id="valStage1">1000m (高速2000m)</span>
             </div>
             <input type="range" class="nav-slider" id="sliderStage1" min="600" max="2000" step="100" value="1000" oninput="onSettingSliderChange()" />
@@ -473,11 +523,10 @@
 
           <div class="setting-group warn-border">
             <div class="setting-head">
-              <span>🔄 ルート逸脱リルート距離（精度・方位フィルタ付）</span>
+              <span>🔄 ルート逸脱リルート距離</span>
               <span class="setting-val warn-txt" id="valRerouteDist">35m (高速70m)</span>
             </div>
             <input type="range" class="nav-slider" id="sliderRerouteDist" min="20" max="80" step="5" value="35" oninput="onSettingSliderChange()" />
-            <div class="setting-hint">GPS誤差45m以上や高架下並走（方位差65°以上）は自動で誤リルートをブロックします</div>
           </div>
 
           <div style="display:flex;gap:6px;margin-top:4px;">
@@ -487,7 +536,7 @@
         </div>
       </div>
 
-      <!-- 2. 愛車メンテナンス・給油リマインダー -->
+      <!-- 3. 愛車メンテナンス・給油リマインダー -->
       <div class="tab-pane" id="paneVehicle">
         <div class="scroll-box">
           <div class="stat-grid">
@@ -536,7 +585,7 @@
         </div>
       </div>
 
-      <!-- 3. お気に入り地点・保存ルート・GPX入出力 -->
+      <!-- 4. お気に入り地点・保存ルート・GPX入出力 -->
       <div class="tab-pane" id="paneFav">
         <div class="scroll-box">
           <div class="sub-sec-title">保存済みツーリングルート ＆ GPX出力</div>
@@ -555,25 +604,24 @@
         </div>
       </div>
 
-      <!-- 4. 走行履歴 -->
+      <!-- 5. 走行履歴＆称号バッジ統合 -->
       <div class="tab-pane" id="paneLog">
-        <div class="stat-grid">
-          <div class="stat-box"><div class="num" id="statDist">0.0 km</div><div class="lbl">今回の走行距離</div></div>
-          <div class="stat-box"><div class="num" id="statTime">00:00</div><div class="lbl">連続走行時間</div></div>
-          <div class="stat-box"><div class="num" id="statMaxSpeed">0 km/h</div><div class="lbl">最高速度</div></div>
-          <div class="stat-box"><div class="num" id="statMaxLean">L0° / R0°</div><div class="lbl">最大バンク角</div></div>
+        <div class="scroll-box">
+          <div class="stat-grid">
+            <div class="stat-box"><div class="num" id="statDist">0.0 km</div><div class="lbl">今回の走行距離</div></div>
+            <div class="stat-box"><div class="num" id="statTime">00:00</div><div class="lbl">連続走行時間</div></div>
+            <div class="stat-box"><div class="num" id="statMaxSpeed">0 km/h</div><div class="lbl">最高速度</div></div>
+            <div class="stat-box"><div class="num" id="statMaxLean">L0° / R0°</div><div class="lbl">最大バンク角</div></div>
+          </div>
+          <div style="display:flex;gap:6px;margin-bottom:10px;">
+            <button class="modal-action-btn btn-green" style="margin-top:0;height:38px;font-size:12px;" onclick="saveCurrentRideHistory()">💾 今回のログを保存</button>
+            <button class="modal-action-btn btn-slate" style="margin-top:0;height:38px;font-size:12px;" onclick="resetTripLog()">リセット</button>
+          </div>
+          <div class="sub-sec-title">🏆 獲得ライダー称号</div>
+          <div class="badge-grid" id="badgeGridContainer" style="margin-bottom:10px;"></div>
+          <div class="sub-sec-title">過去のツーリング履歴</div>
+          <div id="historyListContainer" style="display:flex;flex-direction:column;gap:6px;"></div>
         </div>
-        <div style="display:flex;gap:6px;margin-bottom:10px;">
-          <button class="modal-action-btn btn-green" style="margin-top:0;" onclick="saveCurrentRideHistory()">💾 今回のログを保存</button>
-          <button class="modal-action-btn btn-slate" style="margin-top:0;" onclick="resetTripLog()">リセット</button>
-        </div>
-        <div class="sub-sec-title">過去のツーリング履歴</div>
-        <div class="scroll-box" id="historyListContainer"></div>
-      </div>
-
-      <!-- 5. 称号バッジ -->
-      <div class="tab-pane" id="paneBadge">
-        <div class="badge-grid" id="badgeGridContainer"></div>
       </div>
     </div>
   </div>
@@ -593,7 +641,6 @@
     </div>
   </div>
 
-  <!-- MapLibre GL JS -->
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
   <script src="app.js"></script>
 </body>
