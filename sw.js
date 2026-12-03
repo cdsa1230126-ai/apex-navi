@@ -1,4 +1,4 @@
-const CACHE_NAME = "apex-navi-v4";
+const CACHE_NAME = "apex-navi-v5";
 const ASSETS = ["./index.html", "./style.css", "./app.js", "./manifest.json"];
 
 self.addEventListener("install", (event) => {

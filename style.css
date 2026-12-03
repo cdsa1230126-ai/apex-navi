@@ -9,7 +9,6 @@
   --accent-purple: #b388ff;
   --text-main: #f8fafc;
   --text-muted: #94a3b8;
-  /* iOS PWAの上部すりガラス領域(約58px)を確実に避ける余白 */
   --ios-blur-guard: 58px;
   --safe-bottom: env(safe-area-inset-bottom, 10px);
 }
@@ -34,7 +33,7 @@ html, body {
 }
 
 /* ==========================================================================
-   全画面マップビューポート（トヨタ式・地図主役レイアウト）
+   全画面マップビューポート
    ========================================================================== */
 .map-viewport {
   position: relative;
@@ -77,7 +76,7 @@ html, body {
 }
 
 /* ==========================================================================
-   上部フローティングHUD（検索バー OR 案内カード1枚）
+   上部フローティングHUD（検索バー OR 案内カード1枚＋次の次予告）
    ========================================================================== */
 .top-hud-stack {
   position: absolute;
@@ -92,7 +91,6 @@ html, body {
 }
 .top-hud-stack > * { pointer-events: auto; }
 
-/* 待機中：シンプルなトヨタ風フローティング検索バー */
 .search-bar-wrap {
   display: flex;
   gap: 8px;
@@ -154,10 +152,10 @@ html, body {
   box-shadow: 0 8px 20px rgba(0, 176, 255, 0.35);
 }
 
-/* 案内中：トヨタ式・次の1アクションカード */
+/* 案内中：次の1アクションカード */
 .guidance-dropdown-wrap { position: relative; }
 .guidance-card {
-  padding: 12px 14px;
+  padding: 11px 14px;
   background: rgba(13, 20, 36, 0.96);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -183,12 +181,55 @@ html, body {
 .eta-pill { background: rgba(0, 176, 255, 0.2); border: 1px solid rgba(0, 176, 255, 0.45); color: #7dd3fc; font-size: 11px; font-weight: 800; padding: 2px 7px; border-radius: 6px; }
 .dist-tag { font-size: 14px; font-weight: 900; color: #ffffff; }
 .list-hint-pill { background: rgba(255, 255, 255, 0.14); color: #ffffff; font-size: 10.5px; font-weight: 800; padding: 3px 7px; border-radius: 6px; }
-.action-headline { font-size: 17px; font-weight: 900; line-height: 1.25; margin-bottom: 8px; }
-.lane-guide { display: flex; gap: 6px; height: 38px; background: #090e1a; padding: 3px; border-radius: 10px; border: 1px solid #1e293b; }
-.lane-box { flex: 1; display: flex; align-items: center; justify-content: center; border-radius: 7px; font-size: 14px; font-weight: 900; color: #64748b; background: #141c2f; }
+.action-headline { font-size: 16.5px; font-weight: 900; line-height: 1.25; margin-bottom: 7px; }
+.lane-guide { display: flex; gap: 6px; height: 34px; background: #090e1a; padding: 3px; border-radius: 10px; border: 1px solid #1e293b; }
+.lane-box { flex: 1; display: flex; align-items: center; justify-content: center; border-radius: 7px; font-size: 13.5px; font-weight: 900; color: #64748b; background: #141c2f; }
 .lane-box.recommended { background: rgba(0, 230, 118, 0.22); border: 2px solid var(--accent-green); color: var(--accent-green); }
 .lane-box.curve-warn { background: rgba(255, 61, 0, 0.24); border: 2px solid var(--accent-red); color: #ff8a65; }
 .lane-box.parked-warn { background: repeating-linear-gradient(-45deg, rgba(255, 171, 0, 0.15), rgba(255, 171, 0, 0.15) 5px, rgba(255, 171, 0, 0.32) 5px, rgba(255, 171, 0, 0.32) 10px); border: 1px dashed var(--accent-amber); color: var(--accent-amber); font-size: 11px; }
+
+/* 次の次（THEN）予告サブバー */
+.next-step-preview {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #cbd5e1;
+}
+.next-badge {
+  background: rgba(0, 176, 255, 0.2);
+  border: 1px solid rgba(0, 176, 255, 0.45);
+  color: #7dd3fc;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 1px 6px;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+.next-ico {
+  font-size: 14px;
+  font-weight: 900;
+  color: var(--accent-green);
+  flex-shrink: 0;
+}
+.next-txt {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #f1f5f9;
+}
+.next-dist {
+  font-size: 11px;
+  font-weight: 800;
+  color: #94a3b8;
+  flex-shrink: 0;
+}
 
 /* 暖簾ドロップダウン */
 .noren-dropdown { position: absolute; top: 100%; left: 0; right: 0; background: rgba(13, 20, 36, 0.98); border: 2px solid var(--accent-cyan); border-top: none; border-radius: 0 0 16px 16px; box-shadow: 0 18px 36px rgba(0, 0, 0, 0.85); max-height: 0; opacity: 0; overflow: hidden; pointer-events: none; transition: max-height 0.28s ease, opacity 0.2s ease; }
@@ -205,7 +246,7 @@ html, body {
 .step-main-text { font-size: 13px; font-weight: 900; color: #f8fafc; }
 .step-sub-advice { font-size: 11px; color: #cbd5e1; margin-top: 2px; }
 
-/* 控えめな音声字幕トースト（発話時のみふわっと表示） */
+/* 控えめな音声字幕トースト */
 .intercom-toast {
   align-self: center;
   max-width: 94%;
@@ -241,7 +282,7 @@ html, body {
   gap: 8px;
   transition: top 0.25s ease;
 }
-.map-viewport.nav-active .map-floating-right { top: 134px; }
+.map-viewport.nav-active .map-floating-right { top: 158px; }
 
 .floating-pill-btn {
   padding: 8px 13px;
@@ -342,7 +383,7 @@ html, body {
 .sim-btn-item.purple.noise-on { background: var(--accent-purple); color: #0b0f19; font-weight: 900; }
 
 /* ==========================================================================
-   トヨタ式・下部2ボタンバー
+   下部2ボタンバー
    ========================================================================== */
 .bottom-dock {
   position: absolute;
@@ -387,7 +428,7 @@ html, body {
 }
 
 /* ==========================================================================
-   トヨタ式・統合メニューボトムシート
+   統合メニューボトムシート
    ========================================================================== */
 .drawer-backdrop {
   position: fixed;
@@ -497,8 +538,8 @@ html, body {
 /* 横画面（ランドスケープ）最適化 */
 @media (orientation: landscape) {
   .app-shell { padding-top: max(8px, env(safe-area-inset-top, 8px)); }
-  .top-hud-stack { max-width: 440px; }
-  .bottom-dock { max-width: 440px; }
+  .top-hud-stack { max-width: 450px; }
+  .bottom-dock { max-width: 450px; }
   .map-floating-right { top: 12px; }
   .map-viewport.nav-active .map-floating-right { top: 12px; }
 }

@@ -500,7 +500,7 @@ function processPositionUpdate({ latitude, longitude, speedKmh, headingDeg, alti
 }
 
 // ==========================================
-// 7. 実走シミュレーション（デバッグ）エンジン（リアル脇道逸脱対応）
+// 7. 実走シミュレーション（デバッグ）エンジン
 // ==========================================
 let isSimActive = false;
 let simTimer = null;
@@ -784,10 +784,10 @@ const tutorialMissions = [
   {
     badge: "MISSION 1 / 4",
     avatar: "🎧",
-    sub: "STEP 1: TOYOTA-STYLE SIMPLE HUD",
-    title: "走行中は地図と次の1アクションだけ",
+    sub: "STEP 1: SIMPLE HUD",
+    title: "走行中は地図と次の1アクション＋次の次だけ",
     desc: "走行中の視線移動を最小限にするため、地図画面は極限までシンプルに整理しました。周辺検索・設定・テスト機能はすべて左下の「≡ メニュー」に格納されています！",
-    apiTag: "トヨタ式フローティングHUD ＋ 統合メニュー",
+    apiTag: "シンプルフローティングHUD ＋ 統合メニュー",
     btnText: "🔔 チャイム＆音声テストを実行して次へ ▶"
   },
   {
@@ -802,9 +802,9 @@ const tutorialMissions = [
   {
     badge: "MISSION 3 / 4",
     avatar: "📐",
-    sub: "STEP 3: LEAN ANGLE & VOICE CONTROL",
-    title: "ハンズフリー音声指令 ＆ バンク角計測",
-    desc: "右下の「🎙️ 音声で目的地を指示」から声だけでルート検索やガソリンスタンド経由が可能！メニューから拡張メーターをONにするとバンク角も常時表示できます。",
+    sub: "STEP 3: LANDSCAPE & PORTRAIT BANK SENSOR",
+    title: "縦画面・横画面どちらでもバンク角を自動補正",
+    desc: "スマホを横向きマウントにしても左右バンク角を自動判定！BANK表示をタップすれば現在のマウント角度を基準0°にリセットできます。",
     apiTag: "使用API: Web Speech API ＋ DeviceOrientation API",
     btnText: "📐 バンク角センサーを有効化する ▶"
   },
@@ -857,7 +857,7 @@ function runTutorialStep() {
     renderTutorialStep();
   } else if (tutStep === 2) {
     enableGyroSensors();
-    speakJapanese("バンク角センサーの準備が整いました。最後にサンプルルートを検索します。");
+    speakJapanese("バンク角センサーの準備が整いました。縦画面・横画面どちらにも対応します。");
     tutStep = 3;
     renderTutorialStep();
   } else if (tutStep === 3) {
@@ -1193,7 +1193,7 @@ function updateWeatherUI() {
 }
 
 // ==========================================
-// 14. ルート検索・トヨタ式HUD切替・暖簾一覧
+// 14. ルート検索・HUD切替・暖簾一覧・「次の次」予告更新
 // ==========================================
 function setNorenOpen(openState) {
   isNorenOpen = openState;
@@ -1274,7 +1274,6 @@ function updateEtaDisplay(distMeters, durationSeconds) {
   etaPill.textContent = `残${kmStr}km・${hh}:${mm}着`;
 }
 
-// トヨタ式：待機中（検索バー表示・案内カード非表示）へ戻す
 function resetToStandbyMode() {
   if (isSimActive) stopSimulationMode();
   setNorenOpen(false);
@@ -1302,7 +1301,6 @@ function resetToStandbyMode() {
   document.getElementById("mainActionLabel").textContent = "音声で目的地を指示";
 }
 
-// トヨタ式：案内中（検索バーを隠し、次の1アクションカードだけ表示）へ切替
 function activateNavModeUI() {
   isRouteActive = true;
   document.getElementById("mapViewport").classList.add("nav-active");
@@ -1607,6 +1605,23 @@ function applyGeneratedStep(idx, speak = true) {
     `<div class="lane-box ${l.state}">${l.text}</div>`
   ).join("");
 
+  // 次の次（idx + 1）予告バーの更新
+  const nextPreview = document.getElementById("nextStepPreview");
+  const nextSt = generatedSteps[idx + 1];
+  if (nextPreview) {
+    if (nextSt) {
+      nextPreview.style.display = "flex";
+      document.getElementById("nextStepIcon").textContent = nextSt.icon || "↑";
+      document.getElementById("nextStepText").textContent = nextSt.turnAction || nextSt.signalText;
+      document.getElementById("nextStepDist").textContent = nextSt.dist || "";
+    } else {
+      nextPreview.style.display = "flex";
+      document.getElementById("nextStepIcon").textContent = "🏁";
+      document.getElementById("nextStepText").textContent = activeDestName ? `${activeDestName} 周辺ゴール` : "案内完了";
+      document.getElementById("nextStepDist").textContent = "最終区間";
+    }
+  }
+
   if (isNorenOpen) renderNorenList();
   if (speak) {
     showVoiceToast(st.voice);
@@ -1884,37 +1899,82 @@ function resetTripLog() {
 }
 
 // ==========================================
-// 18. 実GPS・ジャイロ・画面スリープ防止
+// 18. 実GPS・縦横自動対応バンク角ジャイロ・画面スリープ防止
 // ==========================================
+let gyroListenerActive = false;
+let rawCurrentLeanDeg = 0;
+let leanZeroOffsetDeg = 0;
+
 async function requestWakeLock() {
   try {
     if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
   } catch (e) {}
 }
 
+function getScreenOrientationAngle() {
+  if (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === "number") {
+    return window.screen.orientation.angle;
+  }
+  if (typeof window.orientation === "number") {
+    return window.orientation;
+  }
+  return window.innerWidth > window.innerHeight ? 90 : 0;
+}
+
 function enableGyroSensors() {
+  if (gyroListenerActive) return;
   if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
     DeviceOrientationEvent.requestPermission().then(state => {
       if (state === "granted") startOrientationListener();
-    });
+    }).catch(() => {});
   } else {
     startOrientationListener();
   }
 }
 
-function startOrientationListener() {
-  window.addEventListener("deviceorientation", (e) => {
-    if (e.gamma === null) return;
-    const lean = Math.round(e.gamma);
-    const absLean = Math.min(60, Math.abs(lean));
-    const dir = lean < -2 ? "L" : lean > 2 ? "R" : "";
+function calibrateAndEnableGyro() {
+  enableGyroSensors();
+  leanZeroOffsetDeg = rawCurrentLeanDeg;
+  showVoiceToast("📐 現在の取り付け角度をバンク角 0° に補正しました", 2500);
+}
 
-    if (lean < -2 && absLean > maxLeanLeft) maxLeanLeft = absLean;
-    if (lean > 2 && absLean > maxLeanRight) maxLeanRight = absLean;
+function startOrientationListener() {
+  if (gyroListenerActive) return;
+  gyroListenerActive = true;
+
+  window.addEventListener("deviceorientation", (e) => {
+    if (e.gamma === null || e.beta === null) return;
+
+    const angle = getScreenOrientationAngle();
+    let rawRoll = 0;
+
+    if (angle === 90) {
+      // 横画面（ホームボタン・充電口が右向き）：左右ロールは beta 軸
+      rawRoll = e.beta;
+    } else if (angle === 270 || angle === -90) {
+      // 横画面（ホームボタン・充電口が左向き）：左右ロールは -beta 軸
+      rawRoll = -e.beta;
+    } else if (angle === 180) {
+      // 逆さ縦画面
+      rawRoll = -e.gamma;
+    } else {
+      // 標準縦画面（0度）：左右ロールは gamma 軸
+      rawRoll = e.gamma;
+    }
+
+    rawCurrentLeanDeg = rawRoll;
+    const calibratedLean = Math.round(rawRoll - leanZeroOffsetDeg);
+    const absLean = Math.min(60, Math.abs(calibratedLean));
+    const dir = calibratedLean < -2 ? "L" : calibratedLean > 2 ? "R" : "";
+
+    if (calibratedLean < -2 && absLean > maxLeanLeft) maxLeanLeft = absLean;
+    if (calibratedLean > 2 && absLean > maxLeanRight) maxLeanRight = absLean;
     if (absLean >= 25) unlockBadge("corner_25");
 
-    document.getElementById("leanVal").textContent = `${dir}${absLean}°`;
-    document.getElementById("leanMax").textContent = `(L${maxLeanLeft}/R${maxLeanRight})`;
+    const valEl = document.getElementById("leanVal");
+    const maxEl = document.getElementById("leanMax");
+    if (valEl) valEl.textContent = `${dir}${absLean}°`;
+    if (maxEl) maxEl.textContent = `(L${maxLeanLeft}/R${maxLeanRight})`;
   });
 }
 
@@ -2069,9 +2129,10 @@ function closeModals() {
 }
 
 // ==========================================
-// 20. 画面回転（縦⇔横）時のマップ再描画＆追従補正
+// 20. 画面回転（縦⇔横）時のマップ再描画＆バンク角ゼロ点リセット
 // ==========================================
 function handleViewportResize() {
+  leanZeroOffsetDeg = rawCurrentLeanDeg;
   setTimeout(() => {
     if (map) {
       map.resize();

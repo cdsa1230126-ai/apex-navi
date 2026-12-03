@@ -23,7 +23,7 @@
     <main class="map-viewport" id="mapViewport">
       <div id="vectorMap"></div>
 
-      <!-- ====== 上部フローティングエリア（iOSすりガラス領域を回避） ====== -->
+      <!-- ====== 上部フローティングエリア ====== -->
       <div class="top-hud-stack">
         <!-- 1. 待機中のみ表示されるシンプル検索バー -->
         <div class="search-bar-wrap" id="searchBarWrap">
@@ -35,7 +35,7 @@
           <button class="route-go-btn" id="routeActionBtn" onclick="searchAndRoute()">案内開始</button>
         </div>
 
-        <!-- 2. ルート案内中のみ浮かび上がるトヨタ式・次の1アクションカード -->
+        <!-- 2. ルート案内中のみ浮かび上がる次の1アクション＋次の次予告カード -->
         <div class="guidance-dropdown-wrap" id="guidanceDropdownWrap" style="display:none;">
           <section class="guidance-card clickable highlight-green" id="guidanceCard" onclick="toggleRouteDropdown()">
             <div class="guidance-top">
@@ -53,6 +53,14 @@
               今のうちに一番右の車線へ移動
             </div>
             <div class="lane-guide" id="laneGuide"></div>
+
+            <!-- 次の次（THEN）予告サブバー -->
+            <div class="next-step-preview" id="nextStepPreview">
+              <span class="next-badge">その次</span>
+              <span class="next-ico" id="nextStepIcon">↱</span>
+              <span class="next-txt" id="nextStepText">その先で右折</span>
+              <span class="next-dist" id="nextStepDist">約 300m先</span>
+            </div>
           </section>
 
           <!-- カードタップで開く行程一覧（暖簾ドロワー） -->
@@ -70,14 +78,12 @@
       </div>
 
       <!-- ====== マップ上の最小限フローティングボタン ====== -->
-      <!-- 右上：現在地追従ボタン（地図を動かしたときだけ目立つ） -->
       <div class="map-floating-right">
         <button class="floating-pill-btn following" id="recenterBtn" onclick="recenterMap()">🎯 追従中</button>
-        <!-- オプション表示（メーターHUD ON時のみ出現） -->
         <div class="optional-hud-badge" id="weatherPillHud" style="display:none;" onclick="openMainDrawer()">
           <span id="weatherTemp">☀️ 16℃</span> / <span id="chillBadge">体感11℃</span>
         </div>
-        <div class="optional-hud-badge" id="leanHud" style="display:none;" onclick="enableGyroSensors()">
+        <div class="optional-hud-badge" id="leanHud" style="display:none;" onclick="calibrateAndEnableGyro()" title="タップで現在の傾きを0°に補正">
           BANK <strong id="leanVal">0°</strong> <small id="leanMax">(L0/R0)</small>
         </div>
       </div>
@@ -113,7 +119,7 @@
         </div>
       </div>
 
-      <!-- ====== トヨタ式・下部2ボタンバー ====== -->
+      <!-- ====== 下部2ボタンバー ====== -->
       <div class="bottom-dock">
         <button class="dock-btn menu-btn" onclick="openMainDrawer()">
           <span class="dock-icon">≡</span>
@@ -128,7 +134,7 @@
   </div>
 
   <!-- =====================================================================
-       トヨタ式・統合メニューボトムシート（「≡ メニュー」を押したときだけ出現）
+       統合メニューボトムシート（「≡ メニュー」を押したときだけ出現）
        ===================================================================== -->
   <div class="drawer-backdrop" id="mainMenuDrawer" onclick="if(event.target===this) closeMainDrawer()">
     <div class="bottom-sheet">
@@ -142,7 +148,6 @@
       </div>
 
       <div class="sheet-scroll">
-        <!-- カテゴリ1：周辺スポット立ち寄り -->
         <div class="menu-sec-label">周辺立ち寄り・経由地追加</div>
         <div class="menu-grid-3">
           <button class="tile-btn" onclick="closeMainDrawer(); searchNearbyPOI('fuel', true)">
@@ -159,7 +164,6 @@
           </button>
         </div>
 
-        <!-- カテゴリ2：走行・ルート・地図設定 -->
         <div class="menu-sec-label">走行モード・地図表示</div>
         <div class="menu-grid-2">
           <button class="tile-btn wide active" id="majorRoadBtn" onclick="toggleMajorRoadMode()">
@@ -206,7 +210,6 @@
           </button>
         </div>
 
-        <!-- カテゴリ3：マイガレージ・案内距離設定 -->
         <div class="menu-sec-label">マイガレージ・詳細設定</div>
         <div class="menu-grid-2">
           <button class="tile-btn wide" onclick="closeMainDrawer(); openGarageModal('fav')">
@@ -239,7 +242,6 @@
           </button>
         </div>
 
-        <!-- カテゴリ4：拡張メーター・テスト・緊急 -->
         <div class="menu-sec-label">拡張計器・シミュレーション・緊急</div>
         <div class="menu-grid-2">
           <button class="tile-btn wide" id="extraHudToggleBtn" onclick="toggleExtraHuds()">
@@ -276,7 +278,6 @@
           </button>
         </div>
 
-        <!-- デモシナリオ確認（開発・動作確認用） -->
         <div class="menu-sec-label">案内カード動作デモ</div>
         <div class="menu-grid-3">
           <button class="tile-btn" id="demoBtn0" onclick="closeMainDrawer(); selectScenario(0)">
@@ -318,7 +319,7 @@
       </div>
       <div class="tut-desc" id="tutDesc">
         走行中の視線移動を最小限にするため、地図画面は極限までシンプルに設計されています。すべての機能は左下の「≡ メニュー」から呼び出せます！
-        <div class="tut-api-pill" id="tutApiTag">トヨタ式シンプルHUD ＋ 全機能統合メニュー</div>
+        <div class="tut-api-pill" id="tutApiTag">シンプルHUD ＋ 全機能統合メニュー</div>
       </div>
       <button class="tut-action-btn" id="tutActionBtn" onclick="runTutorialStep()">🔊 チャイム＆音声テストを実行して次へ ▶</button>
     </div>
@@ -339,7 +340,6 @@
         <button class="tab-btn" id="tabBtnBadge" onclick="switchGarageTab('badge')">🏆 称号</button>
       </div>
 
-      <!-- タブ0: 案内距離・高速2倍・GPS精度フィルタ・インカム音声設定 -->
       <div class="tab-pane active" id="paneSettings">
         <div class="scroll-box settings-scroll">
           <div class="setting-group highway-box">
@@ -418,7 +418,6 @@
         </div>
       </div>
 
-      <!-- タブ1: お気に入りスポット -->
       <div class="tab-pane" id="paneFav">
         <div class="fav-add-row">
           <input type="text" class="modal-input" id="newFavInput" placeholder="登録するスポット名 (例: 道志みち道の駅)" />
@@ -427,7 +426,6 @@
         <div class="scroll-box" id="favListContainer"></div>
       </div>
 
-      <!-- タブ2: 今回の走行＆履歴保存 -->
       <div class="tab-pane" id="paneLog">
         <div class="stat-grid">
           <div class="stat-box"><div class="num" id="statDist">0.0 km</div><div class="lbl">今回の走行距離</div></div>
@@ -443,7 +441,6 @@
         <div class="scroll-box" id="historyListContainer"></div>
       </div>
 
-      <!-- タブ3: ライダー称号バッジ -->
       <div class="tab-pane" id="paneBadge">
         <div class="badge-grid" id="badgeGridContainer"></div>
       </div>
