@@ -8,7 +8,7 @@ if ("serviceWorker" in navigator) {
 }
 
 // ==========================================
-// 1. ユーザーカスタマイズ可能なナビ案内・高速2倍・インカム音声設定
+// 1. ユーザーカスタマイズ可能なナビ案内・高速2倍・インカムBT維持設定
 // ==========================================
 const DEFAULT_NAV_CONFIG = {
   stage1Dist: 1000,       // ① 車線誘導（1回目・一般道基準）
@@ -18,6 +18,7 @@ const DEFAULT_NAV_CONFIG = {
   rerouteDist: 35,        // ルート逸脱リルート判定距離(m)
   highwayAutoScale: true, // 時速70km以上で案内距離を自動2倍にする
   voiceChime: true,       // 案内前の「ポーン♪」チャイム音
+  btKeepAlive: true,      // インカムBluetooth頭切れ防止（極小無音維持）
   voiceRate: 1.10,        // 読み上げ話速 (0.8〜1.5)
   voicePitch: 1.05        // 声の高さ (0.7〜1.4)
 };
@@ -46,7 +47,7 @@ function showVoiceToast(text, durationMs = 4500) {
 function updateHighwaySpeedState(speedKmh) {
   if (!navConfig.highwayAutoScale) {
     isHighwaySpeedMode = false;
-    updateSpeedModeHUD(speedKmh);
+    updateSpeedModeHUD();
     return;
   }
 
@@ -57,7 +58,7 @@ function updateHighwaySpeedState(speedKmh) {
     isHighwaySpeedMode = false;
   }
 
-  updateSpeedModeHUD(speedKmh);
+  updateSpeedModeHUD();
 
   if (prevMode !== isHighwaySpeedMode && isRouteActive) {
     const modeMsg = isHighwaySpeedMode
@@ -124,6 +125,18 @@ function toggleVoiceChime() {
   if (navConfig.voiceChime) playIntercomChime();
 }
 
+function toggleBtKeepAlive() {
+  navConfig.btKeepAlive = !navConfig.btKeepAlive;
+  syncSettingsSlidersUI();
+  saveNavConfig();
+  if (navConfig.btKeepAlive) {
+    startBluetoothKeepAlive();
+    showVoiceToast("🎧 インカムBluetooth接続維持（無音プリロール）をONにしました", 2800);
+  } else {
+    stopBluetoothKeepAlive();
+  }
+}
+
 function syncSettingsSlidersUI() {
   document.getElementById("sliderStage1").value = navConfig.stage1Dist;
   document.getElementById("sliderStage2").value = navConfig.stage2Dist;
@@ -143,6 +156,12 @@ function syncSettingsSlidersUI() {
   if (chimeBtn) {
     chimeBtn.classList.toggle("active", navConfig.voiceChime);
     chimeBtn.textContent = navConfig.voiceChime ? "ON (チャイム有)" : "OFF (音声のみ)";
+  }
+
+  const btBtn = document.getElementById("btKeepAliveBtn");
+  if (btBtn) {
+    btBtn.classList.toggle("active", navConfig.btKeepAlive);
+    btBtn.textContent = navConfig.btKeepAlive ? "ON (接続維持)" : "OFF (標準)";
   }
 
   document.getElementById("valVoiceRate").textContent = `${Number(navConfig.voiceRate).toFixed(2)}倍`;
@@ -216,26 +235,72 @@ function testVoiceAnnouncement() {
 }
 
 // ==========================================
-// 2. Web Audio API インカム事前チャイム音（「ポーン♪」）
+// 2. Web Audio API インカムチャイム＆Bluetooth頭切れ防止（極小無音維持）
 // ==========================================
 let audioCtx = null;
+let btKeepAliveNode = null;
+
+function ensureAudioContext() {
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) return null;
+  if (!audioCtx) audioCtx = new AudioContextClass();
+  if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+  return audioCtx;
+}
+
+// B+COM / SENA等の省電力スリープによる頭切れを防ぐ極小無音維持（-85dB相当）
+function startBluetoothKeepAlive() {
+  if (!navConfig.btKeepAlive || btKeepAliveNode) return;
+  try {
+    const ctx = ensureAudioContext();
+    if (!ctx) return;
+    const bufferSize = ctx.sampleRate * 2;
+    const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const output = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      output[i] = (Math.random() * 2 - 1) * 0.00005;
+    }
+    const whiteNoise = ctx.createBufferSource();
+    whiteNoise.buffer = noiseBuffer;
+    whiteNoise.loop = true;
+
+    const gain = ctx.createGain();
+    gain.gain.value = 0.01;
+    whiteNoise.connect(gain);
+    gain.connect(ctx.destination);
+    whiteNoise.start(0);
+    btKeepAliveNode = whiteNoise;
+  } catch (e) {}
+}
+
+function stopBluetoothKeepAlive() {
+  if (btKeepAliveNode) {
+    try { btKeepAliveNode.stop(); } catch (e) {}
+    btKeepAliveNode = null;
+  }
+}
+
+// 初回ユーザー操作時にAudioContextとBT維持を起動
+window.addEventListener("pointerdown", () => {
+  if (navConfig.btKeepAlive) startBluetoothKeepAlive();
+}, { once: true });
 
 function playIntercomChime() {
   try {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return;
-    if (!audioCtx) audioCtx = new AudioContextClass();
-    if (audioCtx.state === "suspended") audioCtx.resume();
+    const ctx = ensureAudioContext();
+    if (!ctx) return;
+    if (navConfig.btKeepAlive) startBluetoothKeepAlive();
 
-    const now = audioCtx.currentTime;
+    // BTチャンネルウェイクアップ用プリロール(120ms)の後にチャイム再生
+    const now = ctx.currentTime + 0.12;
     const notes = [
       { freq: 659.25, start: now, dur: 0.14 },
       { freq: 523.25, start: now + 0.13, dur: 0.24 }
     ];
 
     notes.forEach(n => {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
       osc.type = "sine";
       osc.frequency.setValueAtTime(n.freq, n.start);
 
@@ -244,7 +309,7 @@ function playIntercomChime() {
       gain.gain.exponentialRampToValueAtTime(0.001, n.start + n.dur);
 
       osc.connect(gain);
-      gain.connect(audioCtx.destination);
+      gain.connect(ctx.destination);
       osc.start(n.start);
       osc.stop(n.start + n.dur + 0.02);
     });
@@ -265,18 +330,20 @@ function speakJapanese(text) {
 
   if (navConfig.voiceChime) {
     playIntercomChime();
-    setTimeout(startSpeech, 260);
+    setTimeout(startSpeech, 420);
   } else {
     startSpeech();
   }
 }
 
 // ==========================================
-// 3. 統合メニューボトムシート＆拡張メーター表示切替
+// 3. 統合メニューボトムシート＆拡張メーター・省電力熱暴走抑制
 // ==========================================
 let showExtraHuds = false;
+let isEcoThermalMode = false;
 
 function openMainDrawer() {
+  updateVehicleUI();
   document.getElementById("mainMenuDrawer").classList.add("open");
 }
 
@@ -289,17 +356,92 @@ function toggleExtraHuds() {
   document.getElementById("weatherPillHud").style.display = showExtraHuds ? "block" : "none";
   document.getElementById("leanHud").style.display = showExtraHuds ? "block" : "none";
   document.getElementById("gpsDetailHud").style.display = showExtraHuds ? "block" : "none";
+  document.getElementById("fuelRangeHud").style.display = showExtraHuds ? "block" : "none";
 
   const btn = document.getElementById("extraHudToggleBtn");
   const title = document.getElementById("extraHudTitle");
   if (btn) btn.classList.toggle("active", showExtraHuds);
   if (title) title.textContent = showExtraHuds ? "拡張メーター: ON" : "拡張メーター: OFF";
 
-  if (showExtraHuds) enableGyroSensors();
+  if (showExtraHuds) {
+    enableGyroSensors();
+    updateVehicleUI();
+  }
+}
+
+function toggleEcoThermalMode() {
+  isEcoThermalMode = !isEcoThermalMode;
+  const btn = document.getElementById("ecoThermalBtn");
+  const title = document.getElementById("ecoThermalTitle");
+  if (btn) btn.classList.toggle("active", isEcoThermalMode);
+  if (title) title.textContent = isEcoThermalMode ? "熱暴走抑制: ON" : "熱暴走抑制: OFF";
+
+  if (isEcoThermalMode) {
+    isPitch3D = false;
+    const tiltTitle = document.getElementById("tiltModeTitle");
+    if (tiltTitle) tiltTitle.textContent = "視点: 真上2D (省電力)";
+    map.easeTo({ pitch: 0, duration: 300 });
+    showVoiceToast("🌡️ 熱暴走抑制モードON：2D真上表示＆描画負荷を低減します", 3200);
+    speakJapanese("熱暴走抑制モードをオンにしました。描画負荷を抑えて発熱を防ぎます。");
+  } else {
+    showVoiceToast("🌡️ 熱暴走抑制モードを解除しました", 2400);
+  }
 }
 
 // ==========================================
-// 4. 状態管理・永続データ（マイガレージ＆称号）
+// 4. レインロック（雨天水滴による画面誤作動防止ロック）
+// ==========================================
+let rainUnlockTimer = null;
+let rainProgressInterval = null;
+
+function enableRainLock() {
+  const overlay = document.getElementById("rainLockOverlay");
+  const fill = document.getElementById("rainProgressFill");
+  if (overlay) overlay.style.display = "flex";
+  if (fill) fill.style.width = "0%";
+  showVoiceToast("💧 レインロック有効：水滴での誤操作をブロックします", 3000);
+  speakJapanese("レインロックを有効にしました。解除するには画面下のボタンを2秒間長押ししてください。");
+}
+
+function startRainUnlockHold() {
+  const fill = document.getElementById("rainProgressFill");
+  const label = document.getElementById("rainLockLabel");
+  if (label) label.textContent = "⏳ そのまま2秒間長押しで解除...";
+  const start = Date.now();
+  const duration = 2000;
+
+  if (rainProgressInterval) clearInterval(rainProgressInterval);
+  rainProgressInterval = setInterval(() => {
+    const pct = Math.min(100, ((Date.now() - start) / duration) * 100);
+    if (fill) fill.style.width = `${pct}%`;
+  }, 40);
+
+  rainUnlockTimer = setTimeout(() => {
+    cancelRainUnlockHold();
+    const overlay = document.getElementById("rainLockOverlay");
+    if (overlay) overlay.style.display = "none";
+    showVoiceToast("🔓 レインロックを解除しました", 2500);
+    speakJapanese("レインロックを解除しました。");
+  }, duration);
+}
+
+function cancelRainUnlockHold() {
+  if (rainUnlockTimer) {
+    clearTimeout(rainUnlockTimer);
+    rainUnlockTimer = null;
+  }
+  if (rainProgressInterval) {
+    clearInterval(rainProgressInterval);
+    rainProgressInterval = null;
+  }
+  const fill = document.getElementById("rainProgressFill");
+  const label = document.getElementById("rainLockLabel");
+  if (fill) fill.style.width = "0%";
+  if (label) label.textContent = "💧 レインロック中（水滴誤操作防止）";
+}
+
+// ==========================================
+// 5. 状態管理・愛車メンテ・永続データ（マイガレージ＆称号）
 // ==========================================
 let currentLat = 35.4535;
 let currentLng = 139.6345;
@@ -314,10 +456,13 @@ let watchId = null;
 let isGpsActive = false;
 let isRouteActive = false;
 let isNorenOpen = false;
-let isMajorRoadPriority = true;
+
+// ルート方針: "major" (大通り優先) | "winding" (ワインディング・快走路優先) | "shortest" (最短)
+let routePolicy = "major";
+
 let activeDestName = "";
 let activeDestCoord = null;
-let activeWaypoint = null;
+let waypointsList = []; // 複数経由地配列 [{ name, lat, lng }]
 let wakeLock = null;
 
 let offRouteStreakCount = 0;
@@ -342,15 +487,113 @@ let maxLeanRight = 0;
 let rideStartTime = Date.now();
 let lastWeatherFetch = 0;
 let lastRestAlertMin = 0;
+let lastLowFuelAlerted = false;
 
+// ポリライン実走行距離用の座標配列・累積距離配列
 let currentRouteGeoJson = null;
 let routeCoordinates = [];
-let remainingRouteMeters = 0;
-let remainingRouteSeconds = 0;
+let routeCumulativeMeters = [];
+let totalRouteMeters = 0;
+let totalRouteSeconds = 0;
 let lastRerouteTime = 0;
+let lastPositionUpdateTs = 0;
+
+// 愛車メンテナンス・航続距離データ
+const DEFAULT_VEHICLE_STATE = {
+  odometerKm: 12450.0,
+  tripSinceRefuelKm: 40.0,
+  fullTankRangeKm: 280,
+  oilIntervalKm: 3000,
+  tripSinceOilKm: 1150.0
+};
+let vehicleState = Object.assign(
+  {},
+  DEFAULT_VEHICLE_STATE,
+  JSON.parse(localStorage.getItem("apex_vehicle") || "{}")
+);
+
+function saveVehicleState() {
+  localStorage.setItem("apex_vehicle", JSON.stringify(vehicleState));
+}
+
+function updateVehicleUI() {
+  const remainRange = Math.max(0, Math.round(vehicleState.fullTankRangeKm - vehicleState.tripSinceRefuelKm));
+  const oilRemain = Math.max(0, Math.round(vehicleState.oilIntervalKm - vehicleState.tripSinceOilKm));
+  const oilPct = Math.max(0, Math.min(100, Math.round((oilRemain / vehicleState.oilIntervalKm) * 100)));
+
+  const odoEl = document.getElementById("vehOdoVal");
+  const rangeEl = document.getElementById("vehRangeVal");
+  const tripAEl = document.getElementById("vehTripAVal");
+  const maxInput = document.getElementById("vehMaxRangeInput");
+  const oilValEl = document.getElementById("vehOilRemainVal");
+  const oilBarEl = document.getElementById("vehOilBarFill");
+  const menuVehSub = document.getElementById("menuVehicleSub");
+  const hudRangeEl = document.getElementById("hudRangeVal");
+  const fuelBadge = document.getElementById("fuelRangeHud");
+
+  if (odoEl) odoEl.textContent = `${Math.round(vehicleState.odometerKm).toLocaleString()} km`;
+  if (rangeEl) {
+    rangeEl.textContent = `${remainRange} km`;
+    rangeEl.style.color = remainRange <= 50 ? "var(--accent-red)" : "var(--accent-green)";
+  }
+  if (tripAEl) tripAEl.textContent = `給油後 ${vehicleState.tripSinceRefuelKm.toFixed(1)} km 走行`;
+  if (maxInput && document.activeElement !== maxInput) maxInput.value = vehicleState.fullTankRangeKm;
+  if (oilValEl) oilValEl.textContent = `あと ${oilRemain.toLocaleString()} km`;
+  if (oilBarEl) {
+    oilBarEl.style.width = `${oilPct}%`;
+    oilBarEl.style.background = oilRemain <= 300 ? "var(--accent-amber)" : "var(--accent-green)";
+  }
+  if (menuVehSub) menuVehSub.textContent = `残航続 ${remainRange}km / オイル残 ${oilRemain}km`;
+  if (hudRangeEl) hudRangeEl.textContent = `${remainRange}km`;
+  if (fuelBadge) fuelBadge.classList.toggle("low-fuel", remainRange <= 50);
+
+  // 航続距離50km以下で自動音声アラート（1回のみ）
+  if (remainRange <= 50 && !lastLowFuelAlerted && (isGpsActive || isSimActive)) {
+    lastLowFuelAlerted = true;
+    const msg = `残り航続距離が${remainRange}キロになりました。メニューから最寄りのガソリンスタンドを経由地に設定できます。`;
+    showVoiceToast(`⛽ ${msg}`, 5000);
+    speakJapanese(msg);
+  }
+}
+
+function updateVehicleSpecs() {
+  const val = Number(document.getElementById("vehMaxRangeInput").value);
+  if (val >= 50 && val <= 1000) {
+    vehicleState.fullTankRangeKm = val;
+    saveVehicleState();
+    updateVehicleUI();
+  }
+}
+
+function recordFullRefuel() {
+  vehicleState.tripSinceRefuelKm = 0;
+  lastLowFuelAlerted = false;
+  saveVehicleState();
+  updateVehicleUI();
+  speakJapanese(`満タン給油を記録しました。航続可能距離を${vehicleState.fullTankRangeKm}キロにリセットしました。`);
+}
+
+function recordOilChange() {
+  vehicleState.tripSinceOilKm = 0;
+  saveVehicleState();
+  updateVehicleUI();
+  speakJapanese("オイル交換を記録しました。次回交換までの残距離をリセットしました。");
+}
+
+function setManualOdometer() {
+  const val = Number(document.getElementById("vehOdoEditInput").value);
+  if (val >= 0) {
+    vehicleState.odometerKm = val;
+    saveVehicleState();
+    updateVehicleUI();
+    document.getElementById("vehOdoEditInput").value = "";
+    speakJapanese(`オドメーターを${Math.round(val)}キロに更新しました。`);
+  }
+}
 
 const DEFAULT_FAVS = ["箱根大観山", "宮ヶ瀬ダム 鳥居原ふれあいの館", "大黒パーキングエリア", "江ノ島"];
 let favoriteSpots = JSON.parse(localStorage.getItem("apex_favs") || "null") || DEFAULT_FAVS;
+let savedRoutes = JSON.parse(localStorage.getItem("apex_saved_routes") || "[]");
 let rideHistory = JSON.parse(localStorage.getItem("apex_history") || "[]");
 let unlockedBadges = JSON.parse(localStorage.getItem("apex_badges") || "{}");
 
@@ -375,7 +618,7 @@ function unlockBadge(badgeId) {
 }
 
 // ==========================================
-// 5. 自車追従モード＆自動復帰コントロール
+// 6. 自車追従モード＆自動復帰コントロール
 // ==========================================
 function setAutoFollowState(followState, scheduleAutoReturn = false) {
   autoFollow = followState;
@@ -404,8 +647,8 @@ function recenterMap(isSilent = false) {
     center: [currentLng, currentLat],
     zoom: 16,
     bearing: isHeadingUp ? currentHeading : 0,
-    pitch: isPitch3D ? 45 : 0,
-    duration: 500
+    pitch: (isPitch3D && !isEcoThermalMode) ? 45 : 0,
+    duration: isEcoThermalMode ? 250 : 500
   });
   if (!isSilent) {
     showVoiceToast("🎯 現在地の自動追従を再開しました", 2500);
@@ -413,9 +656,14 @@ function recenterMap(isSilent = false) {
 }
 
 // ==========================================
-// 6. 共通位置更新パイプライン（実GPS＆シミュレーター共用）
+// 7. 共通位置更新パイプライン（省電力間引き＆オドメーター連動）
 // ==========================================
 function processPositionUpdate({ latitude, longitude, speedKmh, headingDeg, altitudeM, accuracyM }) {
+  const now = Date.now();
+  // 熱暴走抑制モード中は描画更新頻度を1.2秒間隔に間引く
+  if (isEcoThermalMode && now - lastPositionUpdateTs < 1200) return;
+  lastPositionUpdateTs = now;
+
   const accM = Math.round(accuracyM);
   const isGoodSignal = accM <= MAX_ACCEPTABLE_GPS_ACCURACY_M;
 
@@ -423,6 +671,12 @@ function processPositionUpdate({ latitude, longitude, speedKmh, headingDeg, alti
     const dKm = haversineKm(prevLat, prevLng, latitude, longitude);
     if (dKm > 0.002 && dKm < 0.8) {
       totalDistanceKm += dKm;
+      vehicleState.odometerKm += dKm;
+      vehicleState.tripSinceRefuelKm += dKm;
+      vehicleState.tripSinceOilKm += dKm;
+      saveVehicleState();
+      updateVehicleUI();
+
       if (totalDistanceKm >= 50) unlockBadge("dist_50");
       trackCoords.push([longitude, latitude]);
       if (map.getSource("track-source")) {
@@ -453,8 +707,8 @@ function processPositionUpdate({ latitude, longitude, speedKmh, headingDeg, alti
     map.easeTo({
       center: [currentLng, currentLat],
       bearing: isHeadingUp ? currentHeading : 0,
-      pitch: isPitch3D ? 45 : 0,
-      duration: 420
+      pitch: (isPitch3D && !isEcoThermalMode) ? 45 : 0,
+      duration: isEcoThermalMode ? 220 : 420
     });
   }
 
@@ -500,7 +754,7 @@ function processPositionUpdate({ latitude, longitude, speedKmh, headingDeg, alti
 }
 
 // ==========================================
-// 7. 実走シミュレーション（デバッグ）エンジン
+// 8. 実走シミュレーション（デバッグ）エンジン
 // ==========================================
 let isSimActive = false;
 let simTimer = null;
@@ -619,7 +873,7 @@ async function triggerSimOffRoute() {
     const sideLng = currentLng + dLng;
 
     const url = `https://router.project-osrm.org/route/v1/driving/${currentLng},${currentLat};${sideLng},${sideLat}?overview=full&geometries=geojson`;
-    const res = await fetch(url);
+    const res = await fetchWithRetry(url);
     const data = await res.json();
 
     if (data.routes && data.routes.length > 0 && data.routes[0].geometry.coordinates.length >= 2) {
@@ -749,7 +1003,7 @@ function tickSimulation() {
 }
 
 // ==========================================
-// 8. SOS長押し安全ロック
+// 9. SOS長押し安全ロック & チュートリアル
 // ==========================================
 let sosHoldTimer = null;
 
@@ -776,45 +1030,42 @@ function cancelSosHold() {
   if (title) title.textContent = "緊急SOS (長押し)";
 }
 
-// ==========================================
-// 9. ゲーム風チュートリアルモード
-// ==========================================
 let tutStep = 0;
 const tutorialMissions = [
   {
     badge: "MISSION 1 / 4",
     avatar: "🎧",
-    sub: "STEP 1: SIMPLE HUD",
-    title: "走行中は地図と次の1アクション＋次の次だけ",
-    desc: "走行中の視線移動を最小限にするため、地図画面は極限までシンプルに整理しました。周辺検索・設定・テスト機能はすべて左下の「≡ メニュー」に格納されています！",
-    apiTag: "シンプルフローティングHUD ＋ 統合メニュー",
+    sub: "STEP 1: SIMPLE HUD & RAIN LOCK",
+    title: "走行中はシンプルHUD ＋ 雨天レインロック",
+    desc: "地図画面は視線移動を最小限にするフローティング構成。雨天時は右上の「💧レインロック」で水滴による画面誤操作を完全ブロックできます。",
+    apiTag: "レインロック ＋ インカムBT頭切れ防止搭載",
     btnText: "🔔 チャイム＆音声テストを実行して次へ ▶"
   },
   {
     badge: "MISSION 2 / 4",
     avatar: "🛰️",
-    sub: "STEP 2: GPS ACCURACY FILTER & 2X HIGHWAY",
-    title: "高速70km/h以上自動2倍 ＋ 誤リルート防止",
-    desc: "一般道では1000m→500m→200m→100m、時速70km以上の高速道路では自動で2倍距離で車線誘導！トンネル内のGPS誤差も自動でブロックします。",
-    apiTag: "使用API: Geolocation API ＋ Open-Meteo気象API",
+    sub: "STEP 2: POLYLINE DISTANCE & HEADING FILTER",
+    title: "ポリライン実距離判定 ＋ 高架下誤リルート防止",
+    desc: "曲線や峠道でも実際の道路距離で正確に誘導！さらに進行方位チェックと圏外タイル事前キャッシュで山間部や都市高速下でも安定稼働します。",
+    apiTag: "ポリライン累積距離 ＋ オフラインタイルプリフェッチ",
     btnText: "📡 GPSと気象データを接続する ▶"
   },
   {
     badge: "MISSION 3 / 4",
-    avatar: "📐",
-    sub: "STEP 3: LANDSCAPE & PORTRAIT BANK SENSOR",
-    title: "縦画面・横画面どちらでもバンク角を自動補正",
-    desc: "スマホを横向きマウントにしても左右バンク角を自動判定！BANK表示をタップすれば現在のマウント角度を基準0°にリセットできます。",
-    apiTag: "使用API: Web Speech API ＋ DeviceOrientation API",
+    avatar: "🏔️",
+    sub: "STEP 3: WINDING & MULTIPLE WAYPOINTS",
+    title: "ワインディング優先・複数経由地・バイク駐輪場",
+    desc: "「≡ メニュー」から大通り優先・ワインディング優先・最短の切替や、複数経由地（A→B→C）、バイク駐輪場・雨宿り検索が使えます！",
+    apiTag: "屈曲スコア判定 ＋ 複数経由地 ＆ GPX書き出し",
     btnText: "📐 バンク角センサーを有効化する ▶"
   },
   {
     badge: "MISSION 4 / 4",
-    avatar: "🧪",
-    sub: "FINAL MISSION: SIMULATION & RIDE",
-    title: "実走シミュレーションで動作テスト！",
-    desc: "「≡ メニュー」内の「実走シミュレーション」を押すと、部屋にいながら仮想バイクで走行や脇道逸脱リルートを試せます。まずはサンプルルートを検索しましょう！",
-    apiTag: "実走シミュレーター＆脇道逸脱テスト搭載",
+    avatar: "🔧",
+    sub: "FINAL MISSION: VEHICLE & SIMULATION",
+    title: "愛車メンテ管理 ＆ 実走シミュレーター",
+    desc: "マイガレージでオイル交換残距離や航続可能距離を自動管理。まずはサンプルルートを検索して走り出しましょう！",
+    apiTag: "実走シミュレーター＆オドメーター連動",
     btnText: "🚀 サンプルルートを検索して出発する！"
   }
 ];
@@ -889,7 +1140,7 @@ const riderMarker = new maplibregl.Marker({ element: riderEl })
   .addTo(map);
 
 let destMarker = null;
-let waypointMarker = null;
+let waypointMarkers = [];
 let poiMarkers = [];
 let generatedSteps = [];
 let currentStepIdx = 0;
@@ -933,10 +1184,16 @@ function ensureRouteAndTrackLayers() {
         source: "route-source",
         layout: { "line-join": "round", "line-cap": "round" },
         paint: {
-          "line-color": isDarkMap ? "#38bdf8" : "#4285f4",
+          "line-color": routePolicy === "winding" ? "#00e676" : (isDarkMap ? "#38bdf8" : "#4285f4"),
           "line-width": 7.5
         }
       });
+    } else {
+      map.setPaintProperty(
+        "route-line",
+        "line-color",
+        routePolicy === "winding" ? "#00e676" : (isDarkMap ? "#38bdf8" : "#4285f4")
+      );
     }
 
     const trackDataToUse = {
@@ -1010,7 +1267,7 @@ function togglePitchView() {
   isPitch3D = !isPitch3D;
   const title = document.getElementById("tiltModeTitle");
   if (title) title.textContent = isPitch3D ? "視点: ナビ3D" : "視点: 真上2D";
-  map.easeTo({ pitch: isPitch3D ? 45 : 0, duration: 400 });
+  map.easeTo({ pitch: (isPitch3D && !isEcoThermalMode) ? 45 : 0, duration: 400 });
 }
 
 function toggleHeadingUp() {
@@ -1023,33 +1280,226 @@ function toggleHeadingUp() {
 }
 
 // ==========================================
-// 11. 大通り優先（狭路回避）ルートオプション
+// 11. APIリトライユーティリティ＆オートコンプリート検索
 // ==========================================
-function toggleMajorRoadMode() {
-  isMajorRoadPriority = !isMajorRoadPriority;
-  const btn = document.getElementById("majorRoadBtn");
-  const title = document.getElementById("majorRoadTitle");
-  if (btn) btn.classList.toggle("active", isMajorRoadPriority);
-  if (title) title.textContent = isMajorRoadPriority ? "大通り優先: ON" : "大通り優先: OFF";
+async function fetchWithRetry(url, options = {}, retries = 2, timeoutMs = 8000) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { ...options, signal: controller.signal });
+      clearTimeout(timer);
+      if (res.ok) return res;
+    } catch (e) {
+      clearTimeout(timer);
+      if (attempt === retries) throw e;
+    }
+    await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+  }
+}
 
-  const msg = isMajorRoadPriority
-    ? "大通り優先モードをオンにしました。幹線道路を優先します。"
-    : "標準の最短ルートモードに切り替えました。";
-  showVoiceToast(`🛣️ ${msg}`, 2800);
+let autocompleteDebounceTimer = null;
+
+function onDestInputTyping() {
+  const input = document.getElementById("destInput");
+  const clearBtn = document.getElementById("clearInputBtn");
+  const listEl = document.getElementById("autocompleteList");
+  const val = input.value.trim();
+
+  if (clearBtn) clearBtn.style.display = val.length > 0 ? "inline-block" : "none";
+  if (autocompleteDebounceTimer) clearTimeout(autocompleteDebounceTimer);
+
+  if (val.length < 2) {
+    if (listEl) listEl.style.display = "none";
+    return;
+  }
+
+  autocompleteDebounceTimer = setTimeout(async () => {
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(val)}&limit=4&accept-language=ja`;
+      const res = await fetchWithRetry(url, {}, 1, 5000);
+      const data = await res.json();
+      if (!data || data.length === 0) {
+        listEl.style.display = "none";
+        return;
+      }
+
+      listEl.innerHTML = data.map((item, idx) => {
+        const title = item.display_name.split(",")[0];
+        const sub = item.display_name.split(",").slice(1, 3).join(" ").trim();
+        return `
+          <div class="ac-item" onclick="selectAutocompleteDest('${title.replace(/'/g, "\\'")}', ${item.lat}, ${item.lon})">
+            <div style="min-width:0;">
+              <div class="ac-main">📍 ${title}</div>
+              <div class="ac-sub">${sub || "候補地点"}</div>
+            </div>
+            <button class="ac-wp-btn" onclick="event.stopPropagation(); addWaypointItem('${title.replace(/'/g, "\\'")}', ${item.lat}, ${item.lon})">＋経由</button>
+          </div>
+        `;
+      }).join("");
+      listEl.style.display = "block";
+    } catch (e) {
+      listEl.style.display = "none";
+    }
+  }, 380);
+}
+
+function clearDestInput() {
+  document.getElementById("destInput").value = "";
+  document.getElementById("clearInputBtn").style.display = "none";
+  document.getElementById("autocompleteList").style.display = "none";
+}
+
+function selectAutocompleteDest(name, lat, lng) {
+  document.getElementById("destInput").value = name;
+  document.getElementById("autocompleteList").style.display = "none";
+  activeDestName = name;
+  activeDestCoord = { lat: Number(lat), lng: Number(lng) };
+  searchAndRoute(false, true);
+}
+
+// ==========================================
+// 12. 複数経由地（A → B → C）管理
+// ==========================================
+function renderWaypointsStrip() {
+  const strip = document.getElementById("waypointsStrip");
+  if (!strip) return;
+  if (waypointsList.length === 0) {
+    strip.style.display = "none";
+    strip.innerHTML = "";
+    return;
+  }
+  strip.style.display = "flex";
+  strip.innerHTML = waypointsList.map((wp, idx) => `
+    <div class="wp-chip">
+      <span>経由${idx + 1}: ${wp.name}</span>
+      <button class="wp-chip-del" onclick="removeWaypointItem(${idx})">✕</button>
+    </div>
+  `).join("");
+}
+
+function addWaypointItem(name, lat, lng) {
+  document.getElementById("autocompleteList").style.display = "none";
+  waypointsList.push({ name, lat: Number(lat), lng: Number(lng) });
+  renderWaypointsStrip();
+  const msg = `経由地「${name}」を追加しました（全${waypointsList.length}箇所）。`;
+  showVoiceToast(`📍 ${msg}`, 3000);
   speakJapanese(msg);
 
-  if (isRouteActive && document.getElementById("destInput").value.trim()) {
-    searchAndRoute();
+  if (isRouteActive && activeDestCoord) {
+    searchAndRoute(true, true);
   }
+}
+
+function removeWaypointItem(idx) {
+  const removed = waypointsList.splice(idx, 1)[0];
+  renderWaypointsStrip();
+  if (removed) showVoiceToast(`経由地「${removed.name}」を削除しました`, 2200);
+  if (isRouteActive && activeDestCoord) {
+    searchAndRoute(true, true);
+  }
+}
+
+async function openWaypointPrompt() {
+  const q = prompt("追加する経由地の施設名・地名を入力してください（例: 道志みち道の駅）");
+  if (!q || !q.trim()) return;
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q.trim())}&limit=1&accept-language=ja`;
+    const res = await fetchWithRetry(url);
+    const data = await res.json();
+    if (!data || data.length === 0) {
+      alert("経由地が見つかりませんでした。");
+      return;
+    }
+    const name = data[0].display_name.split(",")[0];
+    addWaypointItem(name, parseFloat(data[0].lat), parseFloat(data[0].lon));
+  } catch (e) {
+    alert("経由地の検索に失敗しました。");
+  }
+}
+
+// ==========================================
+// 13. ルート方針（大通り優先 / ワインディング優先 / 最短）切替＆評価
+// ==========================================
+function cycleRoutePolicy() {
+  const order = ["major", "winding", "shortest"];
+  const nextIdx = (order.indexOf(routePolicy) + 1) % order.length;
+  routePolicy = order[nextIdx];
+
+  const btn = document.getElementById("routePolicyBtn");
+  const ico = document.getElementById("routePolicyIcon");
+  const title = document.getElementById("routePolicyTitle");
+  const sub = document.getElementById("routePolicySub");
+
+  if (btn) {
+    btn.classList.remove("active", "winding-mode");
+    if (routePolicy === "major") btn.classList.add("active");
+    if (routePolicy === "winding") btn.classList.add("winding-mode");
+  }
+
+  let msg = "";
+  if (routePolicy === "major") {
+    if (ico) ico.textContent = "🛣️";
+    if (title) title.textContent = "方針: 大通り優先";
+    if (sub) sub.textContent = "細い生活道路を回避";
+    msg = "大通り優先モードに切り替えました。幹線道路を優先します。";
+  } else if (routePolicy === "winding") {
+    if (ico) ico.textContent = "🏔️";
+    if (title) title.textContent = "方針: ワインディング優先";
+    if (sub) sub.textContent = "快走路・カーブ区間を優先";
+    msg = "ワインディング優先モードに切り替えました。快走路や峠ルートを優先して探索します。";
+  } else {
+    if (ico) ico.textContent = "⚡";
+    if (title) title.textContent = "方針: 標準・最短";
+    if (sub) sub.textContent = "時間・距離バランス重視";
+    msg = "標準最短ルートモードに切り替えました。";
+  }
+
+  ensureRouteAndTrackLayers();
+  showVoiceToast(`${ico ? ico.textContent : "🛣️"} ${msg}`, 2800);
+  speakJapanese(msg);
+
+  if (isRouteActive && (document.getElementById("destInput").value.trim() || activeDestCoord)) {
+    searchAndRoute(false, Boolean(activeDestCoord));
+  }
+}
+
+// ワインディング度（座標列の累積方位角変化量 / 距離）を計算
+function calcRouteCurvinessScore(coords) {
+  if (!coords || coords.length < 4) return 0;
+  let totalTurnDeg = 0;
+  let totalDistKm = 0;
+  for (let i = 1; i < coords.length - 1; i++) {
+    const b1 = calcBearing(coords[i - 1][1], coords[i - 1][0], coords[i][1], coords[i][0]);
+    const b2 = calcBearing(coords[i][1], coords[i][0], coords[i + 1][1], coords[i + 1][0]);
+    let diff = Math.abs(b2 - b1);
+    if (diff > 180) diff = 360 - diff;
+    if (diff >= 12 && diff <= 135) totalTurnDeg += diff;
+    totalDistKm += haversineKm(coords[i][1], coords[i][0], coords[i + 1][1], coords[i + 1][0]);
+  }
+  return totalDistKm > 0.2 ? totalTurnDeg / totalDistKm : 0;
 }
 
 function pickBestRouteForRider(routes) {
   if (!routes || routes.length === 0) return null;
-  if (!isMajorRoadPriority || routes.length === 1) return routes[0];
+  if (routePolicy === "shortest" || routes.length === 1) return routes[0];
 
+  if (routePolicy === "winding") {
+    let bestRoute = routes[0];
+    let bestCurveScore = -1;
+    routes.forEach((r) => {
+      const score = calcRouteCurvinessScore(r.geometry.coordinates);
+      if (score > bestCurveScore) {
+        bestCurveScore = score;
+        bestRoute = r;
+      }
+    });
+    return bestRoute;
+  }
+
+  // major（大通り優先）
   let bestRoute = routes[0];
   let bestMajorScore = -1;
-
   routes.forEach((r) => {
     let majorDistance = 0;
     let totalDistance = Math.max(1, r.distance);
@@ -1077,7 +1527,7 @@ function pickBestRouteForRider(routes) {
 }
 
 // ==========================================
-// 12. 音声コマンド（ハンズフリー目的地＆経由地追加）
+// 14. 音声コマンド（ハンズフリー目的地＆経由地追加）
 // ==========================================
 function startVoiceCommand() {
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1089,7 +1539,7 @@ function startVoiceCommand() {
 
   const btn = document.getElementById("micSearchBtn");
   if (btn) btn.classList.add("listening");
-  showVoiceToast("🎙️ 聞き取り中... 目的地や「近くのGSに寄る」と話してください", 6000);
+  showVoiceToast("🎙️ 聞き取り中... 目的地や「近くのGSに寄る」「駐輪場」と話してください", 6000);
 
   const rec = new SpeechRec();
   rec.lang = "ja-JP";
@@ -1126,7 +1576,15 @@ function processVoiceTranscript(text) {
     return;
   }
   if (/トイレ|道の駅|休憩/.test(text)) {
-    searchNearbyPOI("toilets", true);
+    searchNearbyPOI("toilets", false);
+    return;
+  }
+  if (/駐輪場|バイク置き場|駐車場/.test(text)) {
+    searchNearbyPOI("motorcycle_parking", false);
+    return;
+  }
+  if (/雨宿り|屋根/.test(text)) {
+    searchNearbyPOI("shelter", true);
     return;
   }
   if (/案内終了|ルート解除|キャンセル/.test(text)) {
@@ -1143,7 +1601,7 @@ function processVoiceTranscript(text) {
 }
 
 // ==========================================
-// 13. 気象API＆走行風体感温度計算
+// 15. 気象API＆走行風体感温度計算
 // ==========================================
 async function fetchRealWeather(lat, lng, placeName = null) {
   const now = Date.now();
@@ -1152,7 +1610,7 @@ async function fetchRealWeather(lat, lng, placeName = null) {
 
   try {
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,precipitation,wind_speed_10m,weather_code&wind_speed_unit=ms&timezone=Asia%2FTokyo`;
-    const res = await fetch(url);
+    const res = await fetchWithRetry(url, {}, 1, 6000);
     const data = await res.json();
     if (data && data.current) {
       realTempC = Math.round(data.current.temperature_2m);
@@ -1193,7 +1651,83 @@ function updateWeatherUI() {
 }
 
 // ==========================================
-// 14. ルート検索・HUD切替・暖簾一覧・「次の次」予告更新
+// 16. ポリライン累積距離計算＆ルート周辺タイル事前キャッシュ（圏外対策）
+// ==========================================
+function buildPolylineCumulativeTable(coords) {
+  routeCumulativeMeters = [0];
+  let acc = 0;
+  for (let i = 1; i < coords.length; i++) {
+    acc += haversineKm(coords[i - 1][1], coords[i - 1][0], coords[i][1], coords[i][0]) * 1000;
+    routeCumulativeMeters.push(acc);
+  }
+  totalRouteMeters = acc;
+}
+
+// ルート座標列上の最近接インデックスとそこからの道路残距離(m)・ルート進行方位を算出
+function projectPositionOntoRoute(lat, lng) {
+  if (!routeCoordinates || routeCoordinates.length < 2) {
+    return { nearestIdx: 0, crossTrackMeters: Infinity, remainingRouteMeters: 0, routeBearing: currentHeading };
+  }
+
+  let bestIdx = 0;
+  let minDistM = Infinity;
+  for (let i = 0; i < routeCoordinates.length; i++) {
+    const d = haversineKm(lat, lng, routeCoordinates[i][1], routeCoordinates[i][0]) * 1000;
+    if (d < minDistM) {
+      minDistM = d;
+      bestIdx = i;
+    }
+  }
+
+  const passedM = routeCumulativeMeters[bestIdx] || 0;
+  const remM = Math.max(0, totalRouteMeters - passedM);
+
+  const nextIdx = Math.min(routeCoordinates.length - 1, bestIdx + 1);
+  const prevIdx = Math.max(0, nextIdx - 1);
+  const segBearing = calcBearing(
+    routeCoordinates[prevIdx][1],
+    routeCoordinates[prevIdx][0],
+    routeCoordinates[nextIdx][1],
+    routeCoordinates[nextIdx][0]
+  );
+
+  return {
+    nearestIdx: bestIdx,
+    crossTrackMeters: minDistM,
+    passedRouteMeters: passedM,
+    remainingRouteMeters: remM,
+    routeBearing: segBearing
+  };
+}
+
+// 圏外の峠でも地図が白くならないようルート沿線のベクタータイルを事前取得
+async function prefetchTilesAlongRoute(coords) {
+  if (!coords || coords.length < 2) return;
+  const badge = document.getElementById("offlineTileBadge");
+  try {
+    const sampleStep = Math.max(1, Math.floor(coords.length / 18));
+    const zooms = [13, 15];
+    const urls = new Set();
+
+    for (let i = 0; i < coords.length; i += sampleStep) {
+      const [lng, lat] = coords[i];
+      zooms.forEach(z => {
+        const n = Math.pow(2, z);
+        const xtile = Math.floor(((lng + 180) / 360) * n);
+        const latRad = (lat * Math.PI) / 180;
+        const ytile = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n);
+        urls.add(`https://tiles.openfreemap.org/planet/20241009_001001_pt/${z}/${xtile}/${ytile}.pbf`);
+      });
+    }
+
+    const list = Array.from(urls).slice(0, 36);
+    await Promise.allSettled(list.map(u => fetch(u, { mode: "cors" }).catch(() => {})));
+    if (badge) badge.style.display = "inline-block";
+  } catch (e) {}
+}
+
+// ==========================================
+// 17. ルート検索・HUD切替・暖簾一覧・「次の次」予告更新
 // ==========================================
 function setNorenOpen(openState) {
   isNorenOpen = openState;
@@ -1220,8 +1754,8 @@ function toggleRouteDropdown() {
 
 function renderNorenList() {
   const subEl = document.getElementById("routeListSub");
-  const modeTag = isMajorRoadPriority ? "【大通り優先】" : "【標準最短】";
-  const wpTag = activeWaypoint ? `（経由: ${activeWaypoint.name}）` : "";
+  const modeTag = routePolicy === "winding" ? "【ワインディング】" : routePolicy === "major" ? "【大通り優先】" : "【標準最短】";
+  const wpTag = waypointsList.length > 0 ? `（経由${waypointsList.length}件）` : "";
   if (activeDestName) {
     subEl.textContent = `${modeTag}「${activeDestName}」${wpTag} 案内全${generatedSteps.length}件`;
   } else {
@@ -1256,7 +1790,7 @@ function jumpToRouteStep(idx) {
   const st = generatedSteps[idx];
   if (st && st.location) {
     setAutoFollowState(false, true);
-    map.easeTo({ center: st.location, zoom: 16.5, pitch: 45, duration: 600 });
+    map.easeTo({ center: st.location, zoom: 16.5, pitch: (isPitch3D && !isEcoThermalMode) ? 45 : 0, duration: 600 });
   }
 }
 
@@ -1280,16 +1814,22 @@ function resetToStandbyMode() {
   isRouteActive = false;
   activeDestName = "";
   activeDestCoord = null;
-  activeWaypoint = null;
+  waypointsList = [];
+  renderWaypointsStrip();
   generatedSteps = [];
   currentStepIdx = 0;
   routeCoordinates = [];
+  routeCumulativeMeters = [];
   offRouteStreakCount = 0;
   currentRouteGeoJson = { type: "Feature", geometry: { type: "LineString", coordinates: [] } };
 
   ensureRouteAndTrackLayers();
   if (destMarker) { destMarker.remove(); destMarker = null; }
-  if (waypointMarker) { waypointMarker.remove(); waypointMarker = null; }
+  waypointMarkers.forEach(m => m.remove());
+  waypointMarkers = [];
+
+  const offBadge = document.getElementById("offlineTileBadge");
+  if (offBadge) offBadge.style.display = "none";
 
   document.getElementById("mapViewport").classList.remove("nav-active");
   document.getElementById("searchBarWrap").style.display = "flex";
@@ -1322,8 +1862,9 @@ function handleBottomPrimaryBtn() {
   }
 }
 
-async function searchAndRoute(isReroute = false) {
+async function searchAndRoute(isReroute = false, useExistingCoord = false) {
   setNorenOpen(false);
+  document.getElementById("autocompleteList").style.display = "none";
   offRouteStreakCount = 0;
   const query = document.getElementById("destInput").value.trim();
   if (!query && !activeDestCoord) {
@@ -1332,20 +1873,20 @@ async function searchAndRoute(isReroute = false) {
   }
 
   if (!isReroute) {
-    const policyLabel = isMajorRoadPriority ? "大通り優先で" : "";
-    speakJapanese(`${query}まで${policyLabel}ルートを検索します。`);
-    showVoiceToast(`🔍 「${query}」へ${policyLabel}ルート計算中...`, 4000);
+    const policyLabel = routePolicy === "winding" ? "ワインディング優先で" : routePolicy === "major" ? "大通り優先で" : "";
+    speakJapanese(`${query || activeDestName}まで${policyLabel}ルートを検索します。`);
+    showVoiceToast(`🔍 「${query || activeDestName}」へ${policyLabel}ルート計算中...`, 4000);
   }
 
   try {
     let destLat, destLng, destName;
-    if (isReroute && activeDestCoord) {
+    if ((isReroute || useExistingCoord) && activeDestCoord) {
       destLat = activeDestCoord.lat;
       destLng = activeDestCoord.lng;
       destName = activeDestName;
     } else {
       const geoUrl = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1&accept-language=ja`;
-      const geoRes = await fetch(geoUrl);
+      const geoRes = await fetchWithRetry(geoUrl);
       const geoData = await geoRes.json();
 
       if (!geoData || geoData.length === 0) {
@@ -1362,13 +1903,15 @@ async function searchAndRoute(isReroute = false) {
       await fetchRealWeather(destLat, destLng, `${destName} 到着予報`);
     }
 
-    const coordStr = activeWaypoint
-      ? `${currentLng},${currentLat};${activeWaypoint.lng},${activeWaypoint.lat};${destLng},${destLat}`
-      : `${currentLng},${currentLat};${destLng},${destLat}`;
+    // 複数経由地（A → B → C → ゴール）の座標連結
+    const wpSegment = waypointsList.length > 0
+      ? waypointsList.map(w => `${w.lng},${w.lat}`).join(";") + ";"
+      : "";
+    const coordStr = `${currentLng},${currentLat};${wpSegment}${destLng},${destLat}`;
 
     const excludeParam = bikeClassIdx === 2 ? "&exclude=motorway" : "";
     const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson&steps=true&alternatives=true${excludeParam}`;
-    const routeRes = await fetch(osrmUrl);
+    const routeRes = await fetchWithRetry(osrmUrl);
     const routeData = await routeRes.json();
 
     if (!routeData.routes || routeData.routes.length === 0) {
@@ -1379,8 +1922,11 @@ async function searchAndRoute(isReroute = false) {
 
     const route = pickBestRouteForRider(routeData.routes);
     routeCoordinates = route.geometry.coordinates;
-    remainingRouteMeters = route.distance;
-    remainingRouteSeconds = route.duration;
+    totalRouteSeconds = route.duration;
+    buildPolylineCumulativeTable(routeCoordinates);
+
+    // 圏外山間部向けのベクタータイル事前キャッシュをバックグラウンド実行
+    prefetchTilesAlongRoute(routeCoordinates);
 
     if (isReroute && isSimActive) {
       simRouteIndex = 0;
@@ -1407,13 +1953,13 @@ async function searchAndRoute(isReroute = false) {
       .addTo(map);
     if (!isReroute) destMarker.togglePopup();
 
-    if (waypointMarker) waypointMarker.remove();
-    if (activeWaypoint) {
-      waypointMarker = new maplibregl.Marker({ color: "#00e676" })
-        .setLngLat([activeWaypoint.lng, activeWaypoint.lat])
-        .setPopup(new maplibregl.Popup().setHTML(`<b>📍 経由: ${activeWaypoint.name}</b>`))
-        .addTo(map);
-    }
+    waypointMarkers.forEach(m => m.remove());
+    waypointMarkers = waypointsList.map((wp, idx) =>
+      new maplibregl.Marker({ color: "#00e676" })
+        .setLngLat([wp.lng, wp.lat])
+        .setPopup(new maplibregl.Popup().setHTML(`<b>📍 経由${idx + 1}: ${wp.name}</b>`))
+        .addTo(map)
+    );
 
     if (!isReroute && !isSimActive) {
       setAutoFollowState(false, false);
@@ -1436,7 +1982,7 @@ async function searchAndRoute(isReroute = false) {
     generatedSteps = buildRiderProactiveSteps(allOsrmSteps, destName, route.distance);
     currentStepIdx = 0;
     activateNavModeUI();
-    updateEtaDisplay(remainingRouteMeters, remainingRouteSeconds);
+    updateEtaDisplay(totalRouteMeters, totalRouteSeconds);
     applyGeneratedStep(0, !isReroute);
 
   } catch (err) {
@@ -1448,6 +1994,7 @@ async function searchAndRoute(isReroute = false) {
   }
 }
 
+// 各ステップにルートポリライン上の累積距離位置（routeOffsetM）を紐付け＆長距離直進安心ステップを自動挿入
 function buildRiderProactiveSteps(osrmSteps, destName, totalDistMeters) {
   const steps = [];
   const totalKm = (totalDistMeters / 1000).toFixed(1);
@@ -1459,23 +2006,56 @@ function buildRiderProactiveSteps(osrmSteps, destName, totalDistMeters) {
     const roadName = st.ref ? `${st.ref} ${st.name || ""}`.trim() : (st.name || "幹線道路");
     const loc = st.maneuver.location || null;
 
-    if (type === "arrive") {
-      if (activeWaypoint && st._legIdx === 0) {
+    // ステップ座標のルート上累積距離を特定
+    let routeOffsetM = null;
+    if (loc && routeCoordinates.length > 1) {
+      const proj = projectPositionOntoRoute(loc[1], loc[0]);
+      routeOffsetM = proj.passedRouteMeters;
+    }
+
+    const pushStepWithCruiseFollowup = (stepObj) => {
+      stepObj.routeOffsetM = routeOffsetM;
+      steps.push(stepObj);
+
+      // 交差点通過後、次ステップまで800m以上の道なり直進がある場合は安心ステップを自動挿入
+      if (distM >= 800 && type !== "arrive") {
+        const cruiseKm = (distM / 1000).toFixed(1);
         steps.push({
-          icon: "⛽",
-          turnAction: `${activeWaypoint.name}へ左折進入`,
+          icon: "↑",
+          turnAction: `${roadName}を道なり直進`,
+          laneAction: "走行車線をキープして巡航",
+          signals: 0,
+          signalText: `道なり巡航区間 (${roadName})`,
+          dist: `約 ${cruiseKm}km直進`,
+          headline: `このまま約${cruiseKm}km道なり直進です`,
+          cardClass: "highlight-cyan",
+          location: null,
+          routeOffsetM: null,
+          isCruiseInfo: true,
+          lanes: [{ text: "↑", state: "" }, { text: "↑ 直進巡航", state: "recommended" }, { text: "↑", state: "" }],
+          voice: `この先、${roadName}をおよそ${cruiseKm}キロ、道なり直進です。`
+        });
+      }
+    };
+
+    if (type === "arrive") {
+      if (waypointsList[st._legIdx] && st._legIdx < waypointsList.length) {
+        const wpName = waypointsList[st._legIdx].name;
+        pushStepWithCruiseFollowup({
+          icon: "📍",
+          turnAction: `${wpName}へ立ち寄り`,
           laneAction: "左車線へ寄って進入準備",
           signals: 0,
-          signalText: `経由地「${activeWaypoint.name}」に到着`,
+          signalText: `経由地「${wpName}」に到着`,
           dist: "経由地",
-          headline: `${activeWaypoint.name} に立ち寄り・休憩`,
+          headline: `${wpName} に立ち寄り・休憩`,
           cardClass: "highlight-green",
           location: loc,
           lanes: [{ text: "↰ 進入", state: "recommended" }, { text: "↑", state: "" }, { text: "↑", state: "" }],
-          voice: `まもなく経由地の${activeWaypoint.name}です。左折進入に備えて減速してください。`
+          voice: `まもなく経由地の${wpName}です。進入に備えて減速してください。`
         });
       } else {
-        steps.push({
+        pushStepWithCruiseFollowup({
           icon: "🏁",
           turnAction: `${destName}周辺へ到着`,
           laneAction: "駐輪スペースを確認して減速",
@@ -1490,7 +2070,7 @@ function buildRiderProactiveSteps(osrmSteps, destName, totalDistMeters) {
         });
       }
     } else if (mod.includes("sharp")) {
-      steps.push({
+      pushStepWithCruiseFollowup({
         icon: "🌀",
         turnAction: `${roadName}の急カーブ`,
         laneAction: "直線区間で十分に減速",
@@ -1508,7 +2088,7 @@ function buildRiderProactiveSteps(osrmSteps, destName, totalDistMeters) {
         voice: `この先、${roadName}に急カーブがあります。進入前の直線でしっかりスピードを落としてください。`
       });
     } else if (type === "merge") {
-      steps.push({
+      pushStepWithCruiseFollowup({
         icon: "🔀",
         turnAction: `${roadName}へ合流`,
         laneAction: "本線の速度に合わせて加速合流",
@@ -1526,7 +2106,7 @@ function buildRiderProactiveSteps(osrmSteps, destName, totalDistMeters) {
         voice: `まもなく${roadName}へ合流します。死角に注意し、本線の流れに合わせてスムーズに合流しましょう。`
       });
     } else if (mod.includes("right")) {
-      steps.push({
+      pushStepWithCruiseFollowup({
         icon: "↱",
         turnAction: `${roadName}へ右折`,
         laneAction: "一番右の車線へ移動",
@@ -1545,7 +2125,7 @@ function buildRiderProactiveSteps(osrmSteps, destName, totalDistMeters) {
       });
     } else if (mod.includes("left")) {
       const isUrban = distM < 600;
-      steps.push({
+      pushStepWithCruiseFollowup({
         icon: isUrban ? "⚠️" : "↰",
         turnAction: `${roadName}へ左折`,
         laneAction: isUrban ? "路駐に注意しつつ左折準備" : "左車線へ移動して左折準備",
@@ -1576,6 +2156,7 @@ function buildRiderProactiveSteps(osrmSteps, destName, totalDistMeters) {
       headline: "道なり直進！安全運転で出発しましょう",
       cardClass: "highlight-cyan",
       location: null,
+      routeOffsetM: null,
       lanes: [{ text: "↑", state: "" }, { text: "↑ 直進", state: "recommended" }, { text: "↑", state: "" }],
       voice: `${destName}まで総距離${totalKm}キロのルートを設定しました。安全運転で出発しましょう。`
     });
@@ -1605,15 +2186,21 @@ function applyGeneratedStep(idx, speak = true) {
     `<div class="lane-box ${l.state}">${l.text}</div>`
   ).join("");
 
-  // 次の次（idx + 1）予告バーの更新
+  // 次の次（idx + 1）予告バーの更新（直進案内ステップはスキップして次の実アクションを表示）
   const nextPreview = document.getElementById("nextStepPreview");
-  const nextSt = generatedSteps[idx + 1];
+  let nextActionStep = null;
+  for (let k = idx + 1; k < generatedSteps.length; k++) {
+    if (!generatedSteps[k].isCruiseInfo) {
+      nextActionStep = generatedSteps[k];
+      break;
+    }
+  }
   if (nextPreview) {
-    if (nextSt) {
+    if (nextActionStep) {
       nextPreview.style.display = "flex";
-      document.getElementById("nextStepIcon").textContent = nextSt.icon || "↑";
-      document.getElementById("nextStepText").textContent = nextSt.turnAction || nextSt.signalText;
-      document.getElementById("nextStepDist").textContent = nextSt.dist || "";
+      document.getElementById("nextStepIcon").textContent = nextActionStep.icon || "↑";
+      document.getElementById("nextStepText").textContent = nextActionStep.turnAction || nextActionStep.signalText;
+      document.getElementById("nextStepDist").textContent = nextActionStep.dist || "";
     } else {
       nextPreview.style.display = "flex";
       document.getElementById("nextStepIcon").textContent = "🏁";
@@ -1630,24 +2217,43 @@ function applyGeneratedStep(idx, speak = true) {
 }
 
 // ==========================================
-// 15. 4段階シビア車線誘導（高速70km/h以上は自動2倍）＆ GPS精度フィルタ付リルート
+// 18. ポリライン実走行距離ベース4段階誘導＆方位一致チェック付リルート
 // ==========================================
 function evaluateLiveNavigation(lat, lng, speedKmh, gpsAccuracyM = 10) {
   if (!isRouteActive || generatedSteps.length === 0) return;
 
-  if (activeDestCoord) {
-    const distToDestM = haversineKm(lat, lng, activeDestCoord.lat, activeDestCoord.lng) * 1000;
-    const estSpeedMs = Math.max(8.3, (speedKmh || 35) / 3.6);
-    updateEtaDisplay(distToDestM, distToDestM / estSpeedMs);
+  // ルートポリライン上の投影位置と道路累積残距離を算出
+  const proj = projectPositionOntoRoute(lat, lng);
+  if (proj.remainingRouteMeters > 0) {
+    const ratio = totalRouteMeters > 0 ? (proj.remainingRouteMeters / totalRouteMeters) : 1;
+    const estRemainingSec = totalRouteSeconds > 0
+      ? totalRouteSeconds * ratio
+      : proj.remainingRouteMeters / Math.max(8.3, (speedKmh || 35) / 3.6);
+    updateEtaDisplay(proj.remainingRouteMeters, estRemainingSec);
   }
 
   const eff = getEffectiveNavDistances();
 
+  // 直進情報ステップにいる場合は、次の実アクションステップの距離が1200m以内になったら自動で切り替え
+  if (generatedSteps[currentStepIdx] && generatedSteps[currentStepIdx].isCruiseInfo) {
+    const nextReal = generatedSteps[currentStepIdx + 1];
+    if (nextReal && nextReal.routeOffsetM !== null) {
+      const roadDistToNext = Math.max(0, nextReal.routeOffsetM - proj.passedRouteMeters);
+      if (roadDistToNext <= Math.max(1200, eff.s1 + 200)) {
+        currentStepIdx++;
+        applyGeneratedStep(currentStepIdx, false);
+      }
+    }
+  }
+
   const curStep = generatedSteps[currentStepIdx];
   if (curStep && curStep.location) {
-    const stepLng = curStep.location[0];
-    const stepLat = curStep.location[1];
-    const distM = Math.round(haversineKm(lat, lng, stepLat, stepLng) * 1000);
+    // ポリライン累積距離差（道路に沿った実距離）を優先使用し、直線距離と併用
+    const straightDistM = haversineKm(lat, lng, curStep.location[1], curStep.location[0]) * 1000;
+    const roadDistM = (curStep.routeOffsetM !== null && proj.crossTrackMeters < 80)
+      ? Math.max(straightDistM, curStep.routeOffsetM - proj.passedRouteMeters)
+      : straightDistM;
+    const distM = Math.round(roadDistM);
 
     document.getElementById("distTag").textContent = distM >= 1000
       ? `あと ${(distM / 1000).toFixed(1)}km`
@@ -1677,25 +2283,27 @@ function evaluateLiveNavigation(lat, lng, speedKmh, gpsAccuracyM = 10) {
       const msg = `まもなく${formatJapaneseMeters(eff.s4)}先、${action}です。`;
       showVoiceToast(msg);
       speakJapanese(msg);
-    } else if (distM <= passThreshold && currentStepIdx < generatedSteps.length - 1) {
+    } else if (straightDistM <= passThreshold && currentStepIdx < generatedSteps.length - 1) {
       currentStepIdx++;
       applyGeneratedStep(currentStepIdx, true);
     }
   }
 
+  // GPS精度フィルタ + 高架下並走誤リルート防止（方位差チェック）
   if (gpsAccuracyM > MAX_ACCEPTABLE_GPS_ACCURACY_M) {
     offRouteStreakCount = 0;
     return;
   }
 
   if (routeCoordinates.length > 2 && Date.now() - lastRerouteTime > 10000) {
-    let minDistM = Infinity;
-    for (let i = 0; i < routeCoordinates.length; i += 2) {
-      const d = haversineKm(lat, lng, routeCoordinates[i][1], routeCoordinates[i][0]) * 1000;
-      if (d < minDistM) minDistM = d;
-    }
+    const minDistM = proj.crossTrackMeters;
+    let headingDiff = Math.abs(currentHeading - proj.routeBearing);
+    if (headingDiff > 180) headingDiff = 360 - headingDiff;
 
-    if (minDistM > eff.reroute) {
+    // 高架下や側道で同じ方向に並走しているだけ（距離60m以内かつ方位差35°未満）なら即リルートを抑制
+    const isParallelFrontage = minDistM < 60 && headingDiff < 35 && speedKmh > 15;
+
+    if (minDistM > eff.reroute && !isParallelFrontage) {
       offRouteStreakCount++;
       if (offRouteStreakCount >= 2) {
         offRouteStreakCount = 0;
@@ -1703,7 +2311,7 @@ function evaluateLiveNavigation(lat, lng, speedKmh, gpsAccuracyM = 10) {
         const msg = `ルートから${Math.round(minDistM)}メートル外れました。現在地から再計算します。`;
         showVoiceToast(`🔄 ${msg}`);
         speakJapanese(msg);
-        searchAndRoute(true);
+        searchAndRoute(true, true);
       }
     } else {
       offRouteStreakCount = 0;
@@ -1712,73 +2320,96 @@ function evaluateLiveNavigation(lat, lng, speedKmh, gpsAccuracyM = 10) {
 }
 
 // ==========================================
-// 16. 周辺スポット検索＆経由地組み込み (Overpass API)
+// 19. 周辺スポット検索（GS / コンビニ / トイレ / バイク駐輪場 / 雨宿り）
 // ==========================================
 async function searchNearbyPOI(type, setAsWaypoint = false) {
   setNorenOpen(false);
-  const labels = { fuel: "ガソリンスタンド", convenience: "コンビニ", toilets: "トイレ・休憩所" };
-  const icons = { fuel: "⛽", convenience: "🏪", toilets: "🚻" };
+  const labels = {
+    fuel: "ガソリンスタンド",
+    convenience: "コンビニ",
+    toilets: "トイレ・休憩所",
+    motorcycle_parking: "バイク駐輪場",
+    shelter: "屋根・雨宿りスポット"
+  };
+  const icons = {
+    fuel: "⛽",
+    convenience: "🏪",
+    toilets: "🚻",
+    motorcycle_parking: "🅿️",
+    shelter: "☂️"
+  };
   const tagMap = {
-    fuel: `node["amenity"="fuel"](around:3500,${currentLat},${currentLng});`,
+    fuel: `node["amenity"="fuel"](around:4000,${currentLat},${currentLng});`,
     convenience: `node["shop"="convenience"](around:3000,${currentLat},${currentLng});`,
-    toilets: `node["amenity"="toilets"](around:3500,${currentLat},${currentLng});`
+    toilets: `node["amenity"="toilets"](around:3500,${currentLat},${currentLng});`,
+    motorcycle_parking: `node["amenity"="motorcycle_parking"](around:4000,${currentLat},${currentLng});way["amenity"="motorcycle_parking"](around:4000,${currentLat},${currentLng});`,
+    shelter: `node["amenity"="shelter"](around:3500,${currentLat},${currentLng});node["highway"="rest_area"](around:6000,${currentLat},${currentLng});`
   };
 
   speakJapanese(`現在地周辺の${labels[type]}を検索しています。`);
 
   try {
-    const query = `[out:json][timeout:10];(${tagMap[type]});out body 8;`;
-    const res = await fetch("https://overpass-api.de/api/interpreter", {
+    const query = `[out:json][timeout:12];(${tagMap[type]});out center 10;`;
+    const res = await fetchWithRetry("https://overpass-api.de/api/interpreter", {
       method: "POST",
       body: query
-    });
+    }, 1, 9000);
     const data = await res.json();
 
     poiMarkers.forEach(m => m.remove());
     poiMarkers = [];
 
-    if (!data.elements || data.elements.length === 0) {
+    const elements = (data.elements || []).map(el => ({
+      ...el,
+      lat: el.lat || (el.center && el.center.lat),
+      lon: el.lon || (el.center && el.center.lon)
+    })).filter(el => el.lat && el.lon);
+
+    if (elements.length === 0) {
       speakJapanese(`近くに${labels[type]}が見つかりませんでした。`);
       return;
     }
 
-    data.elements.sort((a, b) =>
+    elements.sort((a, b) =>
       haversineKm(currentLat, currentLng, a.lat, a.lon) - haversineKm(currentLat, currentLng, b.lat, b.lon)
     );
 
-    data.elements.forEach(el => {
+    elements.forEach(el => {
       const name = (el.tags && el.tags.name) ? el.tags.name : labels[type];
-      const m = new maplibregl.Marker({ color: "#ffab00" })
+      const m = new maplibregl.Marker({ color: type === "motorcycle_parking" ? "#00b0ff" : "#ffab00" })
         .setLngLat([el.lon, el.lat])
         .setPopup(new maplibregl.Popup().setHTML(`<b>${icons[type]} ${name}</b>`))
         .addTo(map);
       poiMarkers.push(m);
     });
 
-    const nearest = data.elements[0];
+    const nearest = elements[0];
     const nearestName = (nearest.tags && nearest.tags.name) ? nearest.tags.name : labels[type];
 
     if (setAsWaypoint && isRouteActive && activeDestCoord) {
-      activeWaypoint = { name: nearestName, lat: nearest.lat, lng: nearest.lon };
+      waypointsList.unshift({ name: nearestName, lat: nearest.lat, lng: nearest.lon });
+      renderWaypointsStrip();
       speakJapanese(`最寄りの${nearestName}を経由地に追加してルートを再計算します。`);
-      searchAndRoute(true);
+      searchAndRoute(true, true);
       return;
     }
 
     setAutoFollowState(false, true);
-    map.easeTo({ center: [nearest.lon, nearest.lat], zoom: 15 });
-    speakJapanese(`近くに${data.elements.length}件の${labels[type]}が見つかりました。一番近いのは${nearestName}です。`);
+    map.easeTo({ center: [nearest.lon, nearest.lat], zoom: 15.5 });
+    speakJapanese(`近くに${elements.length}件の${labels[type]}が見つかりました。一番近いのは${nearestName}です。`);
   } catch (e) {
     speakJapanese("スポット検索に失敗しました。通信状況を確認してください。");
   }
 }
 
 // ==========================================
-// 17. マイガレージ（案内設定・お気に入り・履歴・称号）
+// 20. マイガレージ（設定・愛車メンテ・ルート保存＆GPX出力・履歴・称号）
 // ==========================================
 function openGarageModal(tab = "settings") {
   switchGarageTab(tab);
   syncSettingsSlidersUI();
+  updateVehicleUI();
+  renderSavedRoutes();
   renderFavorites();
   renderHistory();
   renderBadges();
@@ -1787,11 +2418,96 @@ function openGarageModal(tab = "settings") {
 }
 
 function switchGarageTab(tab) {
-  ["settings", "fav", "log", "badge"].forEach(t => {
+  ["settings", "vehicle", "fav", "log", "badge"].forEach(t => {
     const cap = t.charAt(0).toUpperCase() + t.slice(1);
-    document.getElementById(`tabBtn${cap}`).classList.toggle("active", t === tab);
-    document.getElementById(`pane${cap}`).classList.toggle("active", t === tab);
+    const btn = document.getElementById(`tabBtn${cap}`);
+    const pane = document.getElementById(`pane${cap}`);
+    if (btn) btn.classList.toggle("active", t === tab);
+    if (pane) pane.classList.toggle("active", t === tab);
   });
+}
+
+function saveCurrentRoutePreset() {
+  if (!activeDestName || !activeDestCoord) {
+    alert("保存するルートが設定されていません。先に目的地を検索してください。");
+    return;
+  }
+  savedRoutes.unshift({
+    title: `${activeDestName}${waypointsList.length ? ` (経由${waypointsList.length}件)` : ""}`,
+    destName: activeDestName,
+    destCoord: activeDestCoord,
+    waypoints: [...waypointsList],
+    policy: routePolicy,
+    savedAt: new Date().toLocaleDateString("ja-JP")
+  });
+  localStorage.setItem("apex_saved_routes", JSON.stringify(savedRoutes.slice(0, 20)));
+  renderSavedRoutes();
+  speakJapanese(`「${activeDestName}」へのツーリングルートを保存しました。`);
+}
+
+function renderSavedRoutes() {
+  const box = document.getElementById("savedRoutesContainer");
+  if (!box) return;
+  if (savedRoutes.length === 0) {
+    box.innerHTML = `<div style="color:#94a3b8;font-size:11.5px;">保存済みルートはまだありません（案内中に保存可能）</div>`;
+    return;
+  }
+  box.innerHTML = savedRoutes.map((r, idx) => `
+    <div class="fav-item">
+      <div class="fav-name">🛣️ ${r.title} <small style="color:#94a3b8;">(${r.savedAt})</small></div>
+      <div class="fav-actions">
+        <button class="mini-go-btn" onclick="loadSavedRoutePreset(${idx})">読込</button>
+        <button class="mini-del-btn" onclick="deleteSavedRoutePreset(${idx})">削除</button>
+      </div>
+    </div>
+  `).join("");
+}
+
+function loadSavedRoutePreset(idx) {
+  const r = savedRoutes[idx];
+  if (!r) return;
+  closeModals();
+  activeDestName = r.destName;
+  activeDestCoord = r.destCoord;
+  waypointsList = [...(r.waypoints || [])];
+  routePolicy = r.policy || "major";
+  document.getElementById("destInput").value = r.destName;
+  renderWaypointsStrip();
+  searchAndRoute(false, true);
+}
+
+function deleteSavedRoutePreset(idx) {
+  savedRoutes.splice(idx, 1);
+  localStorage.setItem("apex_saved_routes", JSON.stringify(savedRoutes));
+  renderSavedRoutes();
+}
+
+function exportCurrentRouteGPX() {
+  if (!routeCoordinates || routeCoordinates.length < 2) {
+    alert("書き出すルートがありません。先にルートを検索してください。");
+    return;
+  }
+  const trkpts = routeCoordinates
+    .map(c => `      <trkpt lat="${c[1]}" lon="${c[0]}"></trkpt>`)
+    .join("\n");
+  const gpxXml = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="APEX NAVI - Rider OS" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk>
+    <name>${activeDestName || "APEX_NAVI_ROUTE"}</name>
+    <trkseg>
+${trkpts}
+    </trkseg>
+  </trk>
+</gpx>`;
+
+  const blob = new Blob([gpxXml], { type: "application/gpx+xml" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `apex_navi_${(activeDestName || "route").replace(/\s+/g, "_")}.gpx`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showVoiceToast("📤 GPXファイルを書き出しました", 3000);
 }
 
 function renderFavorites() {
@@ -1805,6 +2521,7 @@ function renderFavorites() {
       <div class="fav-name">📍 ${name}</div>
       <div class="fav-actions">
         <button class="mini-go-btn" onclick="goToFavorite(${idx})">出発</button>
+        <button class="mini-wp-btn" onclick="addFavoriteAsWaypoint(${idx})">＋経由</button>
         <button class="mini-del-btn" onclick="deleteFavorite(${idx})">削除</button>
       </div>
     </div>
@@ -1832,6 +2549,19 @@ function goToFavorite(idx) {
   closeModals();
   document.getElementById("destInput").value = spot;
   searchAndRoute();
+}
+
+async function addFavoriteAsWaypoint(idx) {
+  const spot = favoriteSpots[idx];
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(spot)}&limit=1&accept-language=ja`;
+    const res = await fetchWithRetry(url);
+    const data = await res.json();
+    if (data && data.length > 0) {
+      closeModals();
+      addWaypointItem(spot, parseFloat(data[0].lat), parseFloat(data[0].lon));
+    }
+  } catch (e) {}
 }
 
 function updateLiveStatsUI() {
@@ -1899,7 +2629,7 @@ function resetTripLog() {
 }
 
 // ==========================================
-// 18. 実GPS・縦横自動対応バンク角ジャイロ・画面スリープ防止
+// 21. 実GPS・縦横自動対応バンク角ジャイロ・画面スリープ防止
 // ==========================================
 let gyroListenerActive = false;
 let rawCurrentLeanDeg = 0;
@@ -1949,16 +2679,12 @@ function startOrientationListener() {
     let rawRoll = 0;
 
     if (angle === 90) {
-      // 横画面（ホームボタン・充電口が右向き）：左右ロールは beta 軸
       rawRoll = e.beta;
     } else if (angle === 270 || angle === -90) {
-      // 横画面（ホームボタン・充電口が左向き）：左右ロールは -beta 軸
       rawRoll = -e.beta;
     } else if (angle === 180) {
-      // 逆さ縦画面
       rawRoll = -e.gamma;
     } else {
-      // 標準縦画面（0度）：左右ロールは gamma 軸
       rawRoll = e.gamma;
     }
 
@@ -2002,6 +2728,7 @@ function toggleGPS() {
 
   requestWakeLock();
   enableGyroSensors();
+  if (navConfig.btKeepAlive) startBluetoothKeepAlive();
   setAutoFollowState(true, false);
   document.getElementById("gpsStatusText").textContent = "測位中...";
 
@@ -2029,7 +2756,7 @@ function toggleGPS() {
 }
 
 // ==========================================
-// 19. ユーティリティ・デモ・モーダル制御
+// 22. ユーティリティ・デモ・モーダル制御
 // ==========================================
 function haversineKm(lat1, lon1, lat2, lon2) {
   const R = 6371;
@@ -2102,8 +2829,8 @@ function cycleBikeClass() {
   showVoiceToast(`🏍️ ${msg}`, 2800);
   speakJapanese(msg);
 
-  if (isRouteActive && document.getElementById("destInput").value.trim()) {
-    searchAndRoute();
+  if (isRouteActive && (document.getElementById("destInput").value.trim() || activeDestCoord)) {
+    searchAndRoute(false, Boolean(activeDestCoord));
   }
 }
 
@@ -2129,7 +2856,7 @@ function closeModals() {
 }
 
 // ==========================================
-// 20. 画面回転（縦⇔横）時のマップ再描画＆バンク角ゼロ点リセット
+// 23. 画面回転（縦⇔横）時のマップ再描画＆バンク角ゼロ点リセット
 // ==========================================
 function handleViewportResize() {
   leanZeroOffsetDeg = rawCurrentLeanDeg;
@@ -2147,11 +2874,12 @@ window.addEventListener("resize", handleViewportResize);
 window.addEventListener("orientationchange", handleViewportResize);
 
 // ==========================================
-// 21. 初期起動処理
+// 24. 初期起動処理
 // ==========================================
 resetToStandbyMode();
 syncThemeButtonsUI();
 syncSettingsSlidersUI();
+updateVehicleUI();
 setAutoFollowState(true, false);
 fetchRealWeather(currentLat, currentLng, "横浜・みなとみらい付近");
 

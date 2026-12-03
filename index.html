@@ -25,15 +25,31 @@
 
       <!-- ====== 上部フローティングエリア ====== -->
       <div class="top-hud-stack">
-        <!-- 1. 待機中のみ表示されるシンプル検索バー -->
-        <div class="search-bar-wrap" id="searchBarWrap">
-          <div class="search-pill-box">
-            <span class="search-icon">🔍</span>
-            <input type="text" class="dest-input" id="destInput" placeholder="どこへ走りますか？（例: 箱根大観山, 江ノ島）" />
-            <button class="mic-inline-btn" id="micSearchBtn" onclick="startVoiceCommand()" title="音声で検索">🎙️</button>
+        <!-- 1. 待機中のみ表示されるシンプル検索バー＋オートコンプリート -->
+        <div class="search-section-wrap" id="searchBarWrap">
+          <div class="search-bar-row">
+            <div class="search-pill-box">
+              <span class="search-icon">🔍</span>
+              <input
+                type="text"
+                class="dest-input"
+                id="destInput"
+                placeholder="どこへ走りますか？（例: 箱根大観山, 江ノ島）"
+                autocomplete="off"
+                oninput="onDestInputTyping()"
+                onkeydown="if(event.key==='Enter') searchAndRoute()"
+              />
+              <button class="clear-input-btn" id="clearInputBtn" style="display:none;" onclick="clearDestInput()">✕</button>
+              <button class="mic-inline-btn" id="micSearchBtn" onclick="startVoiceCommand()" title="音声で検索">🎙️</button>
+            </div>
+            <button class="route-go-btn" id="routeActionBtn" onclick="searchAndRoute()">案内開始</button>
           </div>
-          <button class="route-go-btn" id="routeActionBtn" onclick="searchAndRoute()">案内開始</button>
+          <!-- 検索候補オートコンプリート -->
+          <div class="autocomplete-dropdown" id="autocompleteList" style="display:none;"></div>
         </div>
+
+        <!-- 複数経由地チップバー（経由地が1つ以上あるときに表示） -->
+        <div class="waypoints-strip" id="waypointsStrip" style="display:none;"></div>
 
         <!-- 2. ルート案内中のみ浮かび上がる次の1アクション＋次の次予告カード -->
         <div class="guidance-dropdown-wrap" id="guidanceDropdownWrap" style="display:none;">
@@ -44,6 +60,7 @@
                 <div class="signal-dots" id="signalDots"></div>
               </div>
               <div class="guidance-right-meta">
+                <span class="offline-tile-pill" id="offlineTileBadge" style="display:none;">📥圏外OK</span>
                 <span class="eta-pill" id="etaPill">到着 --:--</span>
                 <span class="dist-tag" id="distTag">あと 500m</span>
                 <span class="list-hint-pill" id="listHintPill">一覧 ▾</span>
@@ -80,11 +97,15 @@
       <!-- ====== マップ上の最小限フローティングボタン ====== -->
       <div class="map-floating-right">
         <button class="floating-pill-btn following" id="recenterBtn" onclick="recenterMap()">🎯 追従中</button>
+        <button class="floating-pill-btn rain-btn" id="rainLockQuickBtn" onclick="enableRainLock()">💧 レインロック</button>
         <div class="optional-hud-badge" id="weatherPillHud" style="display:none;" onclick="openMainDrawer()">
           <span id="weatherTemp">☀️ 16℃</span> / <span id="chillBadge">体感11℃</span>
         </div>
         <div class="optional-hud-badge" id="leanHud" style="display:none;" onclick="calibrateAndEnableGyro()" title="タップで現在の傾きを0°に補正">
           BANK <strong id="leanVal">0°</strong> <small id="leanMax">(L0/R0)</small>
+        </div>
+        <div class="optional-hud-badge fuel-badge" id="fuelRangeHud" style="display:none;" onclick="openGarageModal('vehicle')">
+          ⛽ 残航続 <strong id="hudRangeVal">240km</strong>
         </div>
       </div>
 
@@ -130,6 +151,22 @@
           <span id="mainActionLabel">音声で目的地を指示</span>
         </button>
       </div>
+
+      <!-- ====== レインロック（雨天水滴誤作動防止オーバーレイ） ====== -->
+      <div class="rain-lock-overlay" id="rainLockOverlay" style="display:none;">
+        <div class="rain-lock-pill"
+          id="rainUnlockBtn"
+          onpointerdown="startRainUnlockHold()"
+          onpointerup="cancelRainUnlockHold()"
+          onpointerleave="cancelRainUnlockHold()"
+          onpointercancel="cancelRainUnlockHold()">
+          <div class="rain-lock-title" id="rainLockLabel">💧 レインロック中（水滴誤操作防止）</div>
+          <div class="rain-lock-sub">ここを 2秒間長押し でロック解除</div>
+          <div class="rain-progress-track">
+            <div class="rain-progress-fill" id="rainProgressFill"></div>
+          </div>
+        </div>
+      </div>
     </main>
   </div>
 
@@ -148,7 +185,7 @@
       </div>
 
       <div class="sheet-scroll">
-        <div class="menu-sec-label">周辺立ち寄り・経由地追加</div>
+        <div class="menu-sec-label">周辺立ち寄り・ライダー専用スポット検索</div>
         <div class="menu-grid-3">
           <button class="tile-btn" onclick="closeMainDrawer(); searchNearbyPOI('fuel', true)">
             <span class="tile-ico">⛽</span>
@@ -162,15 +199,27 @@
             <span class="tile-ico">🚻</span>
             <span class="tile-txt">トイレ/道の駅</span>
           </button>
+          <button class="tile-btn" onclick="closeMainDrawer(); searchNearbyPOI('motorcycle_parking', false)">
+            <span class="tile-ico">🅿️</span>
+            <span class="tile-txt">バイク駐輪場</span>
+          </button>
+          <button class="tile-btn" onclick="closeMainDrawer(); searchNearbyPOI('shelter', true)">
+            <span class="tile-ico">☂️</span>
+            <span class="tile-txt">屋根・雨宿り</span>
+          </button>
+          <button class="tile-btn" onclick="closeMainDrawer(); openWaypointPrompt()">
+            <span class="tile-ico">➕</span>
+            <span class="tile-txt">経由地を追加</span>
+          </button>
         </div>
 
-        <div class="menu-sec-label">走行モード・地図表示</div>
+        <div class="menu-sec-label">ルート方針・走行モード・省電力</div>
         <div class="menu-grid-2">
-          <button class="tile-btn wide active" id="majorRoadBtn" onclick="toggleMajorRoadMode()">
-            <span class="tile-ico">🛣️</span>
+          <button class="tile-btn wide active" id="routePolicyBtn" onclick="cycleRoutePolicy()">
+            <span class="tile-ico" id="routePolicyIcon">🛣️</span>
             <div class="tile-info">
-              <div class="tile-txt" id="majorRoadTitle">大通り優先: ON</div>
-              <div class="tile-sub">細い生活道路を回避</div>
+              <div class="tile-txt" id="routePolicyTitle">方針: 大通り優先</div>
+              <div class="tile-sub" id="routePolicySub">細い生活道路を回避</div>
             </div>
           </button>
           <button class="tile-btn wide" onclick="cycleBikeClass()">
@@ -185,6 +234,13 @@
             <div class="tile-info">
               <div class="tile-txt" id="gpsBtnLabel">実車GPS: 待機中</div>
               <div class="tile-sub" id="gpsBtnSub">タップで測位開始</div>
+            </div>
+          </button>
+          <button class="tile-btn wide" id="ecoThermalBtn" onclick="toggleEcoThermalMode()">
+            <span class="tile-ico">🌡️</span>
+            <div class="tile-info">
+              <div class="tile-txt" id="ecoThermalTitle">熱暴走抑制: OFF</div>
+              <div class="tile-sub">夏場・省電力レンダリング</div>
             </div>
           </button>
           <button class="tile-btn wide" id="mapThemeBtn" onclick="toggleMapTheme()">
@@ -208,36 +264,43 @@
               <div class="tile-sub">進行方向上 / 北上固定</div>
             </div>
           </button>
+          <button class="tile-btn wide" onclick="closeMainDrawer(); enableRainLock()">
+            <span class="tile-ico">💧</span>
+            <div class="tile-info">
+              <div class="tile-txt">レインロック開始</div>
+              <div class="tile-sub">雨滴による画面誤作動防止</div>
+            </div>
+          </button>
         </div>
 
-        <div class="menu-sec-label">マイガレージ・詳細設定</div>
+        <div class="menu-sec-label">マイガレージ・愛車管理・ルート保存</div>
         <div class="menu-grid-2">
-          <button class="tile-btn wide" onclick="closeMainDrawer(); openGarageModal('fav')">
-            <span class="tile-ico">📍</span>
+          <button class="tile-btn wide" onclick="closeMainDrawer(); openGarageModal('vehicle')">
+            <span class="tile-ico">🔧</span>
             <div class="tile-info">
-              <div class="tile-txt">お気に入り地点</div>
-              <div class="tile-sub">登録スポットへすぐ出発</div>
+              <div class="tile-txt">愛車・給油・メンテ</div>
+              <div class="tile-sub" id="menuVehicleSub">ODO / オイル / 航続距離</div>
+            </div>
+          </button>
+          <button class="tile-btn wide" onclick="closeMainDrawer(); openGarageModal('fav')">
+            <span class="tile-ico">🗺️</span>
+            <div class="tile-info">
+              <div class="tile-txt">地点・ルート・GPX</div>
+              <div class="tile-sub">お気に入り＆GPX書き出し</div>
             </div>
           </button>
           <button class="tile-btn wide" onclick="closeMainDrawer(); openGarageModal('settings')">
             <span class="tile-ico">🎛️</span>
             <div class="tile-info">
               <div class="tile-txt">案内距離・音声設定</div>
-              <div class="tile-sub">1000m誘導・高速2倍・話速</div>
+              <div class="tile-sub">1000m誘導・高速2倍・BT維持</div>
             </div>
           </button>
           <button class="tile-btn wide" onclick="closeMainDrawer(); openGarageModal('log')">
             <span class="tile-ico">📊</span>
             <div class="tile-info">
-              <div class="tile-txt">走行ログ・履歴</div>
-              <div class="tile-sub">距離・最高速・最大バンク</div>
-            </div>
-          </button>
-          <button class="tile-btn wide" onclick="closeMainDrawer(); openGarageModal('badge')">
-            <span class="tile-ico">🏆</span>
-            <div class="tile-info">
-              <div class="tile-txt">ライダー称号</div>
-              <div class="tile-sub">実績バッジ一覧</div>
+              <div class="tile-txt">走行ログ・称号</div>
+              <div class="tile-sub">履歴・最高速・実績バッジ</div>
             </div>
           </button>
         </div>
@@ -248,7 +311,7 @@
             <span class="tile-ico">📟</span>
             <div class="tile-info">
               <div class="tile-txt" id="extraHudTitle">拡張メーター: OFF</div>
-              <div class="tile-sub">バンク角・気象・GPS詳細表示</div>
+              <div class="tile-sub">バンク角・気象・航続距離</div>
             </div>
           </button>
           <button class="tile-btn wide sim-tile" id="quickSimBtn" onclick="closeMainDrawer(); toggleSimulationMode()">
@@ -325,21 +388,23 @@
     </div>
   </div>
 
-  <!-- マイガレージ・ナビ距離＆インカム音声設定・走行履歴・ライダー称号モーダル -->
+  <!-- マイガレージ・ナビ距離＆音声・愛車メンテ・ルート＆GPX・履歴モーダル -->
   <div class="modal-backdrop" id="garageModal" onclick="if(event.target===this) closeModals()">
     <div class="modal-card modal-tall">
       <div class="modal-title">
-        <span>🏠 マイガレージ ＆ ナビ設定</span>
+        <span>🏠 マイガレージ ＆ コックピット設定</span>
         <button class="sheet-close-btn" onclick="closeModals()">✕</button>
       </div>
 
-      <div class="modal-tabs four-tabs">
-        <button class="tab-btn active" id="tabBtnSettings" onclick="switchGarageTab('settings')">🎛️ 距離・音声</button>
-        <button class="tab-btn" id="tabBtnFav" onclick="switchGarageTab('fav')">📍 お気に入り</button>
-        <button class="tab-btn" id="tabBtnLog" onclick="switchGarageTab('log')">📊 走行履歴</button>
+      <div class="modal-tabs five-tabs">
+        <button class="tab-btn active" id="tabBtnSettings" onclick="switchGarageTab('settings')">🎛️ 案内・音声</button>
+        <button class="tab-btn" id="tabBtnVehicle" onclick="switchGarageTab('vehicle')">🔧 愛車管理</button>
+        <button class="tab-btn" id="tabBtnFav" onclick="switchGarageTab('fav')">🗺️ 地点/GPX</button>
+        <button class="tab-btn" id="tabBtnLog" onclick="switchGarageTab('log')">📊 履歴</button>
         <button class="tab-btn" id="tabBtnBadge" onclick="switchGarageTab('badge')">🏆 称号</button>
       </div>
 
+      <!-- 1. 案内距離・音声・Bluetooth維持設定 -->
       <div class="tab-pane active" id="paneSettings">
         <div class="scroll-box settings-scroll">
           <div class="setting-group highway-box">
@@ -356,6 +421,10 @@
             <div class="setting-head">
               <span>🔔 案内前のインカム通知音（ポーン♪）</span>
               <button class="toggle-pill-btn active" id="voiceChimeBtn" onclick="toggleVoiceChime()">ON (チャイム有)</button>
+            </div>
+            <div class="setting-head" style="margin-top:6px;">
+              <span>🎧 インカムBluetooth頭切れ防止（無音維持）</span>
+              <button class="toggle-pill-btn active" id="btKeepAliveBtn" onclick="toggleBtKeepAlive()">ON (接続維持)</button>
             </div>
             <div class="setting-head" style="margin-top:6px;">
               <span>🗣️ 読み上げスピード（話速）</span>
@@ -404,11 +473,11 @@
 
           <div class="setting-group warn-border">
             <div class="setting-head">
-              <span>🔄 ルート逸脱リルート距離（精度フィルタ付）</span>
+              <span>🔄 ルート逸脱リルート距離（精度・方位フィルタ付）</span>
               <span class="setting-val warn-txt" id="valRerouteDist">35m (高速70m)</span>
             </div>
             <input type="range" class="nav-slider" id="sliderRerouteDist" min="20" max="80" step="5" value="35" oninput="onSettingSliderChange()" />
-            <div class="setting-hint">GPS誤差が45m以上のトンネル・高架下では自動で誤リルートを保留します</div>
+            <div class="setting-hint">GPS誤差45m以上や高架下並走（方位差65°以上）は自動で誤リルートをブロックします</div>
           </div>
 
           <div style="display:flex;gap:6px;margin-top:4px;">
@@ -418,14 +487,75 @@
         </div>
       </div>
 
-      <div class="tab-pane" id="paneFav">
-        <div class="fav-add-row">
-          <input type="text" class="modal-input" id="newFavInput" placeholder="登録するスポット名 (例: 道志みち道の駅)" />
-          <button class="route-go-btn" onclick="addFavoriteSpot()">追加</button>
+      <!-- 2. 愛車メンテナンス・給油リマインダー -->
+      <div class="tab-pane" id="paneVehicle">
+        <div class="scroll-box">
+          <div class="stat-grid">
+            <div class="stat-box">
+              <div class="num" id="vehOdoVal">12,450 km</div>
+              <div class="lbl">累積オドメーター</div>
+            </div>
+            <div class="stat-box">
+              <div class="num" id="vehRangeVal" style="color:var(--accent-green);">240 km</div>
+              <div class="lbl">推定航続可能距離</div>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-head">
+              <span>⛽ 満タン航続距離（トリップAリセット）</span>
+              <span class="setting-val" id="vehTripAVal">給油後 40.0 km 走行</span>
+            </div>
+            <div class="fav-add-row" style="margin-top:6px;margin-bottom:6px;">
+              <input type="number" class="modal-input" id="vehMaxRangeInput" value="280" placeholder="満タン航続km" onchange="updateVehicleSpecs()" />
+              <button class="route-go-btn" style="height:40px;background:var(--accent-green);" onclick="recordFullRefuel()">⛽ 満タン給油</button>
+            </div>
+            <div class="setting-hint">残り航続距離が50kmを下回ると最寄GS検索を自動提案します</div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-head">
+              <span>🛢️ エンジンオイル交換サイクル（3,000km推奨）</span>
+              <span class="setting-val" id="vehOilRemainVal">あと 1,850 km</span>
+            </div>
+            <div class="oil-bar-track">
+              <div class="oil-bar-fill" id="vehOilBarFill" style="width:62%;"></div>
+            </div>
+            <button class="modal-action-btn btn-cyan" style="height:38px;margin-top:8px;" onclick="recordOilChange()">🔧 オイル交換を記録（残距離リセット）</button>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-head">
+              <span>📟 オドメーター初期値補正 (km)</span>
+            </div>
+            <div class="fav-add-row" style="margin-top:4px;margin-bottom:0;">
+              <input type="number" class="modal-input" id="vehOdoEditInput" placeholder="現在の実車ODOを入力" />
+              <button class="route-go-btn" style="height:40px;" onclick="setManualOdometer()">反映</button>
+            </div>
+          </div>
         </div>
-        <div class="scroll-box" id="favListContainer"></div>
       </div>
 
+      <!-- 3. お気に入り地点・保存ルート・GPX入出力 -->
+      <div class="tab-pane" id="paneFav">
+        <div class="scroll-box">
+          <div class="sub-sec-title">保存済みツーリングルート ＆ GPX出力</div>
+          <div style="display:flex;gap:6px;margin-bottom:8px;">
+            <button class="modal-action-btn btn-green" style="margin-top:0;height:38px;font-size:12px;" onclick="saveCurrentRoutePreset()">💾 現在のルートを保存</button>
+            <button class="modal-action-btn btn-cyan" style="margin-top:0;height:38px;font-size:12px;" onclick="exportCurrentRouteGPX()">📤 GPX書き出し</button>
+          </div>
+          <div id="savedRoutesContainer" style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;"></div>
+
+          <div class="sub-sec-title">お気に入りスポット（出発 / 経由追加）</div>
+          <div class="fav-add-row">
+            <input type="text" class="modal-input" id="newFavInput" placeholder="登録するスポット名 (例: 道志みち道の駅)" />
+            <button class="route-go-btn" style="height:40px;" onclick="addFavoriteSpot()">追加</button>
+          </div>
+          <div id="favListContainer" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </div>
+      </div>
+
+      <!-- 4. 走行履歴 -->
       <div class="tab-pane" id="paneLog">
         <div class="stat-grid">
           <div class="stat-box"><div class="num" id="statDist">0.0 km</div><div class="lbl">今回の走行距離</div></div>
@@ -441,6 +571,7 @@
         <div class="scroll-box" id="historyListContainer"></div>
       </div>
 
+      <!-- 5. 称号バッジ -->
       <div class="tab-pane" id="paneBadge">
         <div class="badge-grid" id="badgeGridContainer"></div>
       </div>
